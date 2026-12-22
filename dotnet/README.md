@@ -29,9 +29,9 @@ belongs to the module in the closest folder above it; the module `.` holds what 
 in no other one.
 
 **Coupling** follows the project files: a project sees only the projects it
-references, and files it excludes (`<Compile Remove="…" />`) do not count for it.
-Code under `#if` counts when any of its target frameworks or build configurations
-compiles it.
+references, and files it does not compile, for example because of
+`<Compile Remove="…" />`, do not count. Code under `#if` counts when any of the
+project's target frameworks or build configurations compiles it.
 
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that

@@ -14,19 +14,25 @@ public sealed class GlobMatcher
 {
     private readonly List<Regex> _positive = new();
     private readonly List<Regex> _negative = new();
+    private readonly HashSet<string> _paths; // positive patterns without wildcards: old project files list thousands
     private readonly bool _hasPositive;
 
     public GlobMatcher(IEnumerable<string> patterns, bool ignoreCase = false)
     {
         var options = RegexOptions.Compiled | (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None);
+        _paths = new(ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var raw in patterns)
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;
             var negate = raw.StartsWith('!');
-            var pattern = negate ? raw[1..] : raw;
-            (negate ? _negative : _positive).AddRange(ExpandBraces(pattern).Select(glob => Compile(glob, options)));
+            foreach (var glob in ExpandBraces(PathUtils.ToPosix(negate ? raw[1..] : raw)))
+            {
+                if (negate) _negative.Add(Compile(glob, options));
+                else if (glob.IndexOfAny(new[] { '*', '?' }) >= 0) _positive.Add(Compile(glob, options));
+                else _paths.Add(glob);
+            }
         }
-        _hasPositive = _positive.Count > 0;
+        _hasPositive = _positive.Count + _paths.Count > 0;
     }
 
     public bool IsMatch(string path)
@@ -34,7 +40,7 @@ public sealed class GlobMatcher
         path = PathUtils.ToPosix(path);
         if (_negative.Any(r => r.IsMatch(path))) return false;
         if (!_hasPositive) return true;
-        return _positive.Any(r => r.IsMatch(path));
+        return _paths.Contains(path) || _positive.Any(r => r.IsMatch(path));
     }
 
     /// <summary><c>*.{cs,ts}</c> stands for <c>*.cs</c> and <c>*.ts</c>. Inner braces come first.</summary>
@@ -49,7 +55,6 @@ public sealed class GlobMatcher
 
     private static Regex Compile(string glob, RegexOptions options)
     {
-        glob = PathUtils.ToPosix(glob);
         var sb = new StringBuilder("^");
         for (var i = 0; i < glob.Length; i++)
         {

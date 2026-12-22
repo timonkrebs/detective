@@ -136,7 +136,7 @@ public class DependencyAnalyzerTests
     {
         var deps = Analyze(
             ("App/App.csproj", """
-                <Project><ItemGroup>
+                <Project Sdk="Microsoft.NET.Sdk"><ItemGroup>
                   <ProjectReference Include="..\Tool\Tool.csproj" ReferenceOutputAssembly="false" />
                 </ItemGroup></Project>
                 """),
@@ -152,9 +152,9 @@ public class DependencyAnalyzerTests
     {
         var deps = Analyze(
             ("Shared/Guard.cs", "class Guard { Settings settings; }"),
-            ("A/A.csproj", """<Project><ItemGroup><Compile Include="..\Shared\*.cs" /></ItemGroup></Project>"""),
+            ("A/A.csproj", """<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Include="..\Shared\*.cs" /></ItemGroup></Project>"""),
             ("A/Settings.cs", "class Settings { Guard guard; }"),
-            ("B/B.csproj", """<Project><ItemGroup><Compile Include="..\Shared\*.cs" /></ItemGroup></Project>"""),
+            ("B/B.csproj", """<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Include="..\Shared\*.cs" /></ItemGroup></Project>"""),
             ("B/Settings.cs", "class Settings { Guard guard; }"),
             ("C/C.csproj", PlainProject),
             ("C/Settings.cs", "public class Settings { }"));
@@ -200,15 +200,37 @@ public class DependencyAnalyzerTests
             deps.Keys.Order(StringComparer.Ordinal));
     }
 
+    [Theory]
+    [InlineData("""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>{0}</Project>""", false)]
+    [InlineData("""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><EnableDefaultItems>False</EnableDefaultItems></PropertyGroup>{0}</Project>""", false)]
+    [InlineData("""<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">{0}</Project>""", false)] // before the SDKs
+    [InlineData("""<Project><Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />{0}</Project>""", true)]
+    [InlineData("""<Project><Sdk Name="Microsoft.NET.Sdk" />{0}</Project>""", true)]
+    [InlineData("""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup Condition="$(X)"><EnableDefaultItems>false</EnableDefaultItems></PropertyGroup>{0}</Project>""", true)]
+    [InlineData("""<Project ToolsVersion="4.0"><Import Project="Files.projitems" /></Project>""", true)] // the list is elsewhere
+    public void Projects_can_list_their_files(string project, bool compilesAll)
+    {
+        const string list = """<ItemGroup><Compile Include="main.cs;Parts\*.cs" Exclude="Parts\Old.cs" /></ItemGroup>""";
+        var deps = Analyze(
+            ("A/A.csproj", project.Replace("{0}", list)),
+            ("A/Main.cs", "class Main { Part part; }"),
+            ("A/Parts/Part.cs", "class Part { }"),
+            ("A/Parts/Old.cs", "class Old { }"),
+            ("A/Unlisted.cs", "class Part { }"));
+
+        Assert.Equal(compilesAll ? 4 : 2, deps.Count);
+        Assert.Equal(compilesAll ? new[] { "A/Parts/Part.cs", "A/Unlisted.cs" } : new[] { "A/Parts/Part.cs" }, deps["A/Main.cs"]);
+    }
+
     [Fact]
     public void Files_excluded_from_one_project_can_belong_to_another()
     {
         var deps = Analyze(
-            ("A/A.csproj", """<Project><ItemGroup><Compile Remove="Tests\**;Fake.cs" /></ItemGroup></Project>"""),
+            ("A/A.csproj", """<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Remove="Tests\**;Fake.cs" /></ItemGroup></Project>"""),
             ("A/One.cs", "public class One { }"),
             ("A/Fake.cs", "class Fake { One one; }"),
             ("A/Tests/Tests.csproj", """
-                <Project><ItemGroup>
+                <Project Sdk="Microsoft.NET.Sdk"><ItemGroup>
                   <ProjectReference Include="..\A.csproj" />
                   <Compile Include="..\Fake.cs" />
                 </ItemGroup></Project>
@@ -263,7 +285,7 @@ public class DependencyAnalyzerTests
         var types = "Core Framework Standard Net8OrLater Windows Fast Slow Never".Split(' ');
 
         var deps = Analyze(types.Select(type => ($"A/{type}.cs", $"class {type} {{ }}"))
-            .Append(("A/A.csproj", $"<Project><PropertyGroup>{properties}</PropertyGroup></Project>"))
+            .Append(("A/A.csproj", $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>{properties}</PropertyGroup></Project>"))
             .Append(("A/Main.cs", code)).ToArray());
 
         Assert.Equal(used, string.Join(' ', deps["A/Main.cs"].Select(Path.GetFileNameWithoutExtension)));
@@ -273,7 +295,7 @@ public class DependencyAnalyzerTests
     public void Code_for_any_framework_and_configuration_counts()
     {
         var deps = Analyze(
-            ("Lib/Lib.csproj", "<Project><PropertyGroup><TargetFrameworks>net8.0;net48</TargetFrameworks></PropertyGroup></Project>"),
+            ("Lib/Lib.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFrameworks>net8.0;net48</TargetFrameworks></PropertyGroup></Project>"),
             ("Lib/Clock.cs", "#if NETFRAMEWORK\npublic class Clock { }\n#endif"),
             ("Lib/Timer.cs", "#if NET\npublic class Timer { }\n#else\npublic class Timer { Clock clock; }\n#endif"),
             ("App/App.csproj", References(@"..\Lib\Lib.csproj")),

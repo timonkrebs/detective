@@ -36,8 +36,8 @@ internal sealed class CSharpProject
     private readonly StringBuilder _globalUsings = new();
     private readonly HashSet<CSharpProject> _conditionalReferences = new();
 
-    // The <Compile> items of each project file; the last one that matches a file decides.
-    private readonly List<List<(bool Included, GlobMatcher Files)>> _compileItems = new();
+    // What each project file compiles: all files in its folder or none, then the last <Compile> item that matches decides.
+    private readonly List<(bool AllInFolder, List<(bool Included, GlobMatcher Files)> Items)> _compiled = new();
 
     private CSharpProject(string folder) => Folder = folder;
 
@@ -54,11 +54,11 @@ internal sealed class CSharpProject
     public List<CSharpParseOptions> ParseOptions { get; private set; } = new();
 
     /// <summary>
-    /// Whether the project compiles the file. It does so with all files in its folder, but
+    /// Whether the project compiles the file. Usually it does so with all files in its folder, but
     /// <c>&lt;Compile&gt;</c> items can exclude some of them and link others from elsewhere.
     /// </summary>
-    public bool Compiles(string file, bool isInFolder) => _compileItems.Exists(items =>
-        items.Aggregate(isInFolder, (compiled, item) => item.Files.IsMatch(file) ? item.Included : compiled));
+    public bool Compiles(string file, bool isInFolder) => _compiled.Exists(project => project.Items.Aggregate(
+        isInFolder && project.AllInFolder, (compiled, item) => item.Files.IsMatch(file) ? item.Included : compiled));
 
     /// <summary>A stand-in for files no project compiles, e.g. in a repo without project files.</summary>
     public static CSharpProject ForLooseFiles(IEnumerable<CSharpProject> projects)
@@ -98,6 +98,8 @@ internal sealed class CSharpProject
 
     private void Read(string repoPath, string path, List<string> allPaths, Dictionary<string, CSharpProject> byFolder)
     {
+        var usesSdk = false;
+        var defaultItems = true;
         var implicitUsings = false;
         var frameworks = new List<string>();
         var constants = new Constants();
@@ -111,6 +113,15 @@ internal sealed class CSharpProject
                 var include = element.Attribute("Include")?.Value ?? string.Empty;
                 switch (element.Name.LocalName)
                 {
+                    case "Project" or "Import" when element.Attribute("Sdk") != null:
+                    case "Sdk":
+                        usesSdk = true;
+                        break;
+
+                    case "EnableDefaultItems" or "EnableDefaultCompileItems" when !IsConditional(element):
+                        defaultItems = element.Value.Trim().ToLowerInvariant() != "false";
+                        break;
+
                     case "ImplicitUsings":
                         implicitUsings = element.Value.Trim().ToLowerInvariant() is "enable" or "true";
                         break;
@@ -145,7 +156,8 @@ internal sealed class CSharpProject
         }
 
         if (implicitUsings) _globalUsings.Append(ImplicitUsings);
-        _compileItems.Add(compileItems);
+        // Without an SDK a project lists all its files. If it has no such list, that is somewhere we do not look.
+        _compiled.Add((defaultItems && (usesSdk || !compileItems.Exists(item => item.Included)), compileItems));
         AddParseOptions(frameworks, constants);
     }
 
@@ -190,8 +202,7 @@ internal sealed class CSharpProject
 
     private void AddCompileItems(List<(bool Included, GlobMatcher Files)> items, XElement element, string file)
     {
-        // Files in the project folder are compiled anyway, unless they were removed before.
-        var included = Known("Include").Where(item => !IsBelow(Folder, item) || items.Exists(i => !i.Included)).ToList();
+        var included = Known("Include");
         if (included.Count > 0) Add(true, included.Concat(Known("Exclude").Select(item => "!" + item)));
 
         // Directory.Build.props comes before the files in the folder are added: it cannot remove them.
