@@ -48,7 +48,10 @@ public static class RoslynDependencyAnalyzer
             d => d.Key, d => d.Value.Order(StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
     }
 
-    /// <summary>Parses the files of each project; a file has one or more <see cref="Variants"/>.</summary>
+    /// <summary>
+    /// Parses the files of each project with its preprocessor symbols. When these depend on the framework
+    /// or the configuration, a file can have several variants, see <see cref="ConditionalCode"/>.
+    /// </summary>
     private static ILookup<CSharpProject, List<SyntaxTree>> Parse(string repoPath, List<CSharpProject> projects, CSharpProject loose)
     {
         var closestFirst = projects.OrderByDescending(p => p.Folder.Length).ToList();
@@ -64,41 +67,11 @@ public static class RoslynDependencyAnalyzer
             string text;
             try { text = File.ReadAllText(Path.Combine(repoPath, file)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Array.Empty<(CSharpProject, List<SyntaxTree>)>(); }
-            return users.Select(project => (project, Variants(text, project, file)));
+            return users.Select(project => (project, ConditionalCode.Parse(text, project.ParseOptions, file)));
         }
     }
 
-    /// <summary>
-    /// The file with the preprocessor symbols of the project. When these depend on the framework or the
-    /// configuration, it takes several variants to see all its code. The first one leaves out the least.
-    /// </summary>
-    private static List<SyntaxTree> Variants(string text, CSharpProject project, string file)
-    {
-        var newest = CSharpSyntaxTree.ParseText(text, project.ParseOptions[0], file);
-        if (DisabledLines(newest).Count == 0) return new() { newest };
-
-        var variants = new List<SyntaxTree>();
-        var missing = Enumerable.Range(0, newest.GetText().Lines.Count).ToHashSet();
-        foreach (var (tree, disabled) in project.ParseOptions.Skip(1)
-            .Select(options => CSharpSyntaxTree.ParseText(text, options, file))
-            .Prepend(newest)
-            .Select(tree => (tree, DisabledLines(tree)))
-            .OrderBy(variant => variant.Item2.Count))
-        {
-            if (missing.IsSubsetOf(disabled)) continue;
-            variants.Add(tree);
-            missing.IntersectWith(disabled);
-        }
-        return variants;
-
-        static HashSet<int> DisabledLines(SyntaxTree tree) => tree.GetRoot().DescendantTrivia(node => node.ContainsDirectives)
-            .Where(trivia => trivia.IsKind(SyntaxKind.DisabledTextTrivia))
-            .Select(trivia => tree.GetLineSpan(trivia.FullSpan))
-            .SelectMany(span => Enumerable.Range(span.StartLinePosition.Line, span.EndLinePosition.Line - span.StartLinePosition.Line))
-            .ToHashSet();
-    }
-
-    /// <summary>One compilation per project, with the first variant of each file.</summary>
+    /// <summary>One compilation per project, with the first variant of each file and all types of the others.</summary>
     private static Dictionary<CSharpProject, CSharpCompilation> Compile(
         IEnumerable<CSharpProject> projects, ILookup<CSharpProject, List<SyntaxTree>> files)
     {
@@ -117,7 +90,7 @@ public static class RoslynDependencyAnalyzer
 
             compilations[project] = CSharpCompilation.Create(
                 "project" + compilations.Count,
-                files[project].Select(variants => variants[0])
+                files[project].SelectMany(variants => ConditionalCode.WithAllTypes(variants, 0))
                     .Append(CSharpSyntaxTree.ParseText(project.GlobalUsings, project.ParseOptions[0])),
                 // Not the assemblies of this process: depending on how it was published they are missing or
                 // mixed with others (Roslyn, MemoizR, Detective itself) that a repo may contain as source.
@@ -135,7 +108,9 @@ public static class RoslynDependencyAnalyzer
         foreach (var variants in files) yield return (compilation, variants[0]);
         for (var i = 1; files.FindAll(variants => variants.Count > i) is { Count: > 0 } changed; i++)
         {
-            var other = compilation.RemoveSyntaxTrees(changed.Select(v => v[0])).AddSyntaxTrees(changed.Select(v => v[i]));
+            var paths = changed.Select(variants => variants[i].FilePath).ToHashSet();
+            var other = compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => paths.Contains(tree.FilePath)))
+                .AddSyntaxTrees(changed.SelectMany(variants => ConditionalCode.WithAllTypes(variants, i)));
             foreach (var variants in changed) yield return (other, variants[i]);
         }
     }

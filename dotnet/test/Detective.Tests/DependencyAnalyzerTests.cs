@@ -306,6 +306,42 @@ public class DependencyAnalyzerTests
     }
 
     [Fact]
+    public void Types_of_every_branch_are_visible_in_other_files_and_projects()
+    {
+        const string api = """
+            #if NET8_0_OR_GREATER
+            public class Modern { }
+            public delegate void ModernHandler();
+            #else
+            public class Legacy { public Shared Next; }
+            public delegate void LegacyHandler();
+            #endif
+            """;
+        const string adapter = """
+            #if NET8_0_OR_GREATER
+            class Adapter { Modern modern; }
+            #else
+            class Adapter { int Size(Legacy legacy) => legacy.Next.Size; }
+            #endif
+            """;
+        var deps = Analyze(
+            ("Lib/Lib.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFrameworks>net8.0;net48</TargetFrameworks></PropertyGroup></Project>"),
+            ("Lib/Api.cs", api),
+            ("Lib/Shared.cs", "public class Shared { public int Size; }"),
+            ("Lib/Adapter.cs", adapter),
+            ("Lib/Polyfill.cs", "#if NET48\nclass Polyfill { Legacy legacy; }\n#endif"),
+            ("App/App.csproj", References(@"..\Lib\Lib.csproj")),
+            ("App/New.cs", "class New { Modern modern; }"),
+            ("App/NewHandler.cs", "class NewHandler { ModernHandler handler; }"),
+            ("App/Old.cs", "class Old { Legacy legacy; }"),
+            ("App/OldHandler.cs", "class OldHandler { LegacyHandler handler; }"));
+
+        Assert.Equal(new[] { "Lib/Api.cs", "Lib/Shared.cs" }, deps["Lib/Adapter.cs"]);
+        foreach (var file in deps.Keys.Where(file => file.StartsWith("App/") || file == "Lib/Polyfill.cs"))
+            Assert.Equal(new[] { "Lib/Api.cs" }, deps[file]);
+    }
+
+    [Fact]
     public void Conditional_references_never_replace_real_ones()
     {
         // MSBuild reads the condition: only test projects get the helpers.
