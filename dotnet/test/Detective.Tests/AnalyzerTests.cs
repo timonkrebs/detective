@@ -59,6 +59,43 @@ public class AnalyzerTests
         Assert.Equal(1, m.MethodCount);
     }
 
+    [Fact]
+    public void Code_in_every_branch_of_a_condition_counts()
+    {
+        const string code = """
+            class C
+            {
+            #if NET && !DEBUG
+                void M(bool a, bool b, bool c) { if (a && b && c) return; }
+            #elif OLD
+                struct S { void M(bool a) { while (a) if (a) return; } }
+            #else
+                void N() { }
+            #endif
+            #if NET
+                [Fast]
+            #endif
+                void Shared(bool a)
+                {
+                    if (a)
+                    {
+            #if DEBUG
+                        Log();
+            #endif
+                    }
+                }
+            }
+            """;
+        var m = CSharpComplexityAnalyzer.FileMetrics(code, "C.cs");
+
+        Assert.Equal(7, m.CyclomaticComplexity); // 1 + if, two && + while, if + if
+        Assert.Equal(m.CyclomaticComplexity, CSharpComplexityAnalyzer.CyclomaticComplexity(code));
+        Assert.Equal(4, m.MethodCount);
+        Assert.Equal(2, m.TypeCount);
+        Assert.Equal(2, m.MaxNestingDepth);
+        Assert.Equal(11, m.MaxMethodLength); // Shared with its attribute
+    }
+
     [Theory]
     [InlineData(0, "return;")]
     [InlineData(1, "if (a) return;")]
