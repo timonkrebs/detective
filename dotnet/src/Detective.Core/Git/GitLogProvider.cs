@@ -3,17 +3,22 @@ using System.Collections.Concurrent;
 namespace Detective.Core.Git;
 
 /// <summary>
-/// Produces and caches the raw <c>git log --numstat</c> output for a repository.
-/// The full (unlimited) log is cached and renewed when <c>HEAD</c> moves; commit
-/// and date limits are applied later by <see cref="GitLogParser"/>.
+/// Produces and caches the <c>git log</c> of a repository for <see cref="GitLogParser"/>.
+/// It is always the full log, renewed when <c>HEAD</c> moves; the parser applies the
+/// commit and date limits.
 /// </summary>
 public sealed class GitLogProvider
 {
     // Not in .detective itself: the TypeScript version keeps a log in its own format there.
     private const string CacheFile = ".detective/dotnet/log";
 
-    // ISO-8601 author date (%aI) keeps date parsing culture-invariant on .NET.
-    private const string Format = "\"%an <%ae>,%aI%x09%H,%s\"";
+    // With -z, Git prints file names as they are, and the old and the new one of renamed files.
+    // Otherwise it escapes umlauts and joins both names in a way that cannot always be undone.
+    // The ISO-8601 author date (%aI) keeps date parsing culture-invariant on .NET.
+    private static readonly string[] LogCommand =
+    {
+        "log", "-z", "--find-renames", "--numstat", "--pretty=format:\"%an <%ae>,%aI%x09%s\"",
+    };
 
     // One per repository, shared by all engines: whoever comes first fills the cache.
     private static readonly ConcurrentDictionary<string, object> Locks = new();
@@ -61,7 +66,7 @@ public sealed class GitLogProvider
             using (var cache = forceRefresh ? null : OpenCache(key))
                 if (cache != null) return cache.ReadToEnd();
 
-            var log = Git("log", "--numstat", "--pretty=format:" + Format);
+            var log = Git(LogCommand);
             WriteCache(key, log);
             return log;
         }
@@ -71,7 +76,7 @@ public sealed class GitLogProvider
     public void FillCache() => GetLog(forceRefresh: true);
 
     /// <summary>What the cached log depends on. Stored as the first line of the cache file.</summary>
-    private string CacheKey() => Git("log", "-1", "--format=%H").Trim() + " " + Format;
+    private string CacheKey() => Git("log", "-1", "--format=%H").Trim() + " " + string.Join(' ', LogCommand);
 
     /// <summary>The cached log, or null when it is missing or was written for another key.</summary>
     private StreamReader? OpenCache(string key)

@@ -117,10 +117,9 @@ public class AnalyzerTests
     public void Change_coupling_links_modules_changed_together()
     {
         const string log =
-            "\"Dev <d@x.io>,2024-01-01T00:00:00+00:00\tA1,init\"\n" +
-            "1\t0\tsrc/a/File.cs\n" +
-            "1\t0\tsrc/b/File.cs\n" +
-            "\n";
+            "\"Dev <d@x.io>,2024-01-01T00:00:00+00:00\tinit\"\n" +
+            "1\t0\tsrc/a/File.cs\0" +
+            "1\t0\tsrc/b/File.cs\0";
         var config = new Config { Scopes = new() { "src/a", "src/b" } };
 
         var r = ChangeCouplingAnalyzer.Calc(log, config, Limits.None);
