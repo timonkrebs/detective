@@ -41,7 +41,7 @@ dotnet/
     Detective.Cli/         net8.0          Console runner (great for CI / headless).
     Detective.Wpf/         net8.0-windows  WPF/XAML shell (runs on Windows only).
   test/
-    Detective.Tests/       net8.0          xUnit tests for Core, ViewModels and Api.
+    Detective.Tests/       net8.0          xUnit tests for Core, ViewModels, Api and Cli.
 ```
 
 `Core`, `ViewModels`, `Api`, `Cli` and the tests are plain `net8.0` and build/run
@@ -93,22 +93,34 @@ dotnet run --project src/Detective.Cli -- --path /path/to/repo --analysis all
 
 Useful options: `--analysis coupling|change-coupling|hotspots|team-alignment|code|all`,
 `--limit-commits N`, `--limit-months N`, `--min-score N`, `--metric McCabe|Length`,
-`--by-user`, `--demo`, `--json`, `--fill-cache`. (`--help` for the full list.)
+`--module <scope>`, `--by-user`, `--demo`, `--json`, `--fill-cache`. (`--help` for the
+full list.)
 
-Example — analyzing the MemoizR repository itself:
+For scripts: `--json` prints one JSON document, with `--analysis all` an object that holds
+the result of each analysis. Wrong arguments and failed analyses print an error message to
+stderr and end with exit code 1.
+
+Example — analyzing the MemoizR repository itself (excerpt):
 
 ```
-== Hotspots (churn × complexity) ==
-   score  commits  cmplx  file
-     756       27     28  MemoizR.StructuredAsyncLock/AsyncAsymmetricLock.cs
-     646       34     19  MemoizR.Tests/ReactiveTests.cs
-     528       24     22  MemoizR/Context.cs
-     414       23     18  MemoizR.Reactive/ReactionBase.cs
+== Coupling (static dependencies) ==
+  MemoizR                                  files=30   cohesion=18%
+  MemoizR.Reactive                         files=11   cohesion=35%
+  MemoizR.StructuredConcurrency            files=11   cohesion=49%
+
+    41×  MemoizR.Reactive  ->  MemoizR
+    25×  MemoizR.StructuredConcurrency  ->  MemoizR
 
 == Change coupling (temporal) ==
-    40×  MemoizR  <->  MemoizR.StructuredConcurrency
-    32×  MemoizR  <->  MemoizR.Reactive
-    29×  MemoizR.Reactive  <->  MemoizR.StructuredConcurrency
+    61×  MemoizR  <->  MemoizR.Reactive
+    54×  MemoizR  <->  MemoizR.StructuredConcurrency
+    45×  MemoizR.Reactive  <->  MemoizR.StructuredConcurrency
+
+== Hotspots (churn × complexity) ==
+   score  commits  cmplx  file
+    2352       42     56  MemoizR/Context.cs
+    1633       71     23  MemoizR.Tests/ReactiveTests.cs
+    1394       34     41  MemoizR/MemoHandlR.cs
 ```
 
 ### WPF app (Windows)

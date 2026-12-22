@@ -9,6 +9,20 @@ public enum ComplexityMetric
     Length
 }
 
+// ---- Coupling as a list, for display ----------------------------------------
+
+/// <summary>Two modules and how strongly they are coupled.</summary>
+public sealed record CouplingPair(string ModuleA, string ModuleB, int Count)
+{
+    /// <summary>Every coupled pair of a matrix, the strongest first.</summary>
+    internal static List<CouplingPair> From(int[][] matrix, List<string> modules) =>
+        (from a in Enumerable.Range(0, modules.Count)
+         from b in Enumerable.Range(0, modules.Count)
+         where a != b && matrix[a][b] > 0
+         orderby matrix[a][b] descending
+         select new CouplingPair(modules[a], modules[b], matrix[a][b])).ToList();
+}
+
 // ---- Coupling (static, dependency based) -----------------------------------
 
 public sealed class CouplingResult
@@ -18,6 +32,9 @@ public sealed class CouplingResult
     public List<int> FileCount { get; set; } = new();
     public List<int> Cohesion { get; set; } = new();
     public int[][] Matrix { get; set; } = Array.Empty<int[]>();
+
+    /// <summary>Module A uses module B; counts each use of one file by another.</summary>
+    public List<CouplingPair> Pairs() => CouplingPair.From(Matrix, Dimensions);
 }
 
 // ---- Change coupling (temporal, git based) ---------------------------------
@@ -30,6 +47,9 @@ public sealed class ChangeCouplingResult
     public List<int> SumOfCoupling { get; set; } = new();
     public List<int> FileCount { get; set; } = new();
     public List<int> Cohesion { get; set; } = new();
+
+    /// <summary>Counts the commits that changed both modules.</summary>
+    public List<CouplingPair> Pairs() => CouplingPair.From(Matrix, Dimensions);
 }
 
 // ---- Hotspots --------------------------------------------------------------

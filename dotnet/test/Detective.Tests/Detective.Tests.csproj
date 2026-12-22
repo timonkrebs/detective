@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Detective.Api\Detective.Api.csproj" />
+    <ProjectReference Include="..\..\src\Detective.Cli\Detective.Cli.csproj" />
     <ProjectReference Include="..\..\src\Detective.Core\Detective.Core.csproj" />
     <ProjectReference Include="..\..\src\Detective.ViewModels\Detective.ViewModels.csproj" />
   </ItemGroup>

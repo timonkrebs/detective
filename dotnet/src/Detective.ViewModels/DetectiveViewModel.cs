@@ -217,19 +217,7 @@ public sealed class DetectiveViewModel : ObservableObject
         }
     }
 
-    public IReadOnlyList<CouplingPair> ChangeCouplingPairs
-    {
-        get
-        {
-            var r = ChangeCoupling;
-            var pairs = new List<CouplingPair>();
-            for (var i = 0; i < r.Dimensions.Count; i++)
-                for (var j = i + 1; j < r.Dimensions.Count; j++)
-                    if (r.Matrix[i][j] > 0)
-                        pairs.Add(new CouplingPair(r.Dimensions[i], r.Dimensions[j], r.Matrix[i][j]));
-            return pairs.OrderByDescending(p => p.Count).ToList();
-        }
-    }
+    public IReadOnlyList<CouplingPair> ChangeCouplingPairs => ChangeCoupling.Pairs();
 
     public IReadOnlyList<TeamModuleRow> TeamRows
     {
