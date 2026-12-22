@@ -1,0 +1,27 @@
+using Detective.Core.Model;
+
+namespace Detective.Core.Analysis;
+
+/// <summary>Turns the analyzed files into a folder tree. Port of <c>folders.ts</c>.</summary>
+public static class FolderTree
+{
+    public static List<Folder> Build(IEnumerable<string> files)
+    {
+        var folders = Children(files.Select(file => file.Split('/')), depth: 0);
+        // Start where the tree branches: a chain of single folders offers no choice.
+        while (folders is [{ Folders: [_] children }]) folders = children;
+        return folders;
+    }
+
+    private static List<Folder> Children(IEnumerable<string[]> files, int depth) => files
+        .Where(parts => parts.Length > depth + 1) // the last part is the file name
+        .GroupBy(parts => parts[depth])
+        .OrderBy(group => group.Key, StringComparer.Ordinal)
+        .Select(group => new Folder
+        {
+            Name = group.Key,
+            Path = string.Join('/', group.First().Take(depth + 1)),
+            Folders = Children(group, depth + 1),
+        })
+        .ToList();
+}

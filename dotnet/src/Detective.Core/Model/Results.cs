@@ -96,6 +96,15 @@ public sealed class ModuleInfo
     public List<int> FileCount { get; set; } = new();
 }
 
+// ---- Folders ---------------------------------------------------------------
+
+public sealed class Folder
+{
+    public string Name { get; set; } = string.Empty;
+    public string Path { get; set; } = string.Empty;
+    public List<Folder> Folders { get; set; } = new();
+}
+
 // ---- Code metrics (Roslyn x-ray) -------------------------------------------
 
 public sealed class CodeMetrics

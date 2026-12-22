@@ -48,6 +48,9 @@ public sealed class DetectiveEngine
         return new ModuleInfo { FileCount = CouplingAnalyzer.CalcFileCount(Deps(config), config.Scopes) };
     }
 
+    /// <summary>The folders that hold analyzed files, as a tree to pick scopes from.</summary>
+    public List<Folder> Folders() => FolderTree.Build(Deps(Config).Keys);
+
     public CouplingResult Coupling()
     {
         var config = Config;

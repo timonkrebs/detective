@@ -103,6 +103,17 @@ public class AnalyzerTests
     }
 
     [Fact]
+    public void Folder_tree_starts_where_it_branches()
+    {
+        var folders = FolderTree.Build(new[] { "src/app/b/x/F.cs", "src/app/a/G.cs", "src/app/b/H.cs", "src/app/I.cs" });
+
+        var app = Assert.Single(folders);
+        Assert.Equal(("app", "src/app"), (app.Name, app.Path));
+        Assert.Equal(new[] { "src/app/a", "src/app/b" }, app.Folders.Select(f => f.Path));
+        Assert.Equal(new[] { "src/app/b/x" }, app.Folders[1].Folders.Select(f => f.Path));
+    }
+
+    [Fact]
     public void Change_coupling_links_modules_changed_together()
     {
         const string log =

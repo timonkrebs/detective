@@ -41,7 +41,7 @@ dotnet/
     Detective.Cli/         net8.0          Console runner (great for CI / headless).
     Detective.Wpf/         net8.0-windows  WPF/XAML shell (runs on Windows only).
   test/
-    Detective.Tests/       net8.0          xUnit tests for Core + ViewModels.
+    Detective.Tests/       net8.0          xUnit tests for Core, ViewModels and Api.
 ```
 
 `Core`, `ViewModels`, `Api`, `Cli` and the tests are plain `net8.0` and build/run
@@ -126,8 +126,9 @@ the metric/by-user toggles update results live through MemoizR.
 
 `Detective.Api` exposes the engine over HTTP (the same `/api/*` contract the
 existing Angular front end already speaks) and listens on **:3334** — the port
-`apps/frontend/proxy.conf.json` already targets, so the Angular app works
-unchanged.
+`apps/frontend/proxy.conf.json` already targets. The Angular app needs no changes.
+Only its **Trend Analysis** page, which also leads to the X-Ray dialog, is not ported
+and says so.
 
 ```bash
 # API only (analyzes the given repo); Swagger UI at http://localhost:3334/swagger
@@ -139,14 +140,14 @@ DETECTIVE_REPO=/path/to/repo dotnet run --project dotnet/src/Detective.Api
 ```
 
 Endpoints: `/api/coupling`, `/api/change-coupling`, `/api/hotspots(+/aggregated)`,
-`/api/team-alignment`, `/api/modules`, `/api/config` (GET/POST), `/api/status`,
-`/api/cache/log(+/update)`, `/api/code`. Query params match the original backend
-(`limitCommits`, `limitMonths`, `minScore`, `metric`, `module`, `byUser`); the
-repo can be overridden per request with `?path=`.
+`/api/team-alignment`, `/api/modules`, `/api/folders`, `/api/config` (GET/POST),
+`/api/status`, `/api/cache/log(+/update)`, `/api/code`. Query params match the
+original backend (`limitCommits`, `limitMonths`, `minScore`, `metric`, `module`,
+`byUser`); the repo can be overridden per request with `?path=`.
 
 The result DTOs serialize to the same camelCase shapes as the Angular models
-(`CouplingResult`, `HotspotResult`, `TeamAlignmentResult`, …), so no frontend
-changes are required.
+(`CouplingResult`, `HotspotResult`, `TeamAlignmentResult`, …). A changed config applies
+to the next request; changed source code needs a restart, as with the original backend.
 
 **Production** is a single artifact: build the Angular app into
 `Detective.Api/wwwroot`, then `dotnet publish` — the API serves both `/api/*` and
