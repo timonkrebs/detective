@@ -19,6 +19,10 @@
 
         <!-- Toolbar -->
         <Grid Grid.Row="0" Margin="0,0,0,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -32,6 +36,17 @@
                     Padding="16,4" Margin="8,0,0,0" />
             <ProgressBar Grid.Column="3" Width="120" Height="16" IsIndeterminate="True" Margin="8,0,0,0"
                          Visibility="{Binding Busy, Converter={StaticResource BoolToVis}}" />
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="Git history:" VerticalAlignment="Center" Margin="0,8,8,0" />
+            <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Margin="0,8,0,0">
+                <TextBlock Text="last" VerticalAlignment="Center" />
+                <TextBox Text="{Binding LimitCommits, TargetNullValue='', UpdateSourceTrigger=PropertyChanged, Delay=500}"
+                         Width="60" Padding="4" Margin="8,0" />
+                <TextBlock Text="commits, last" VerticalAlignment="Center" />
+                <TextBox Text="{Binding LimitMonths, TargetNullValue='', UpdateSourceTrigger=PropertyChanged, Delay=500}"
+                         Width="60" Padding="4" Margin="8,0" />
+                <TextBlock Text="months (empty: all)" VerticalAlignment="Center" />
+            </StackPanel>
         </Grid>
 
         <!-- Analyses -->
@@ -68,13 +83,26 @@
             </TabItem>
 
             <TabItem Header="Coupling">
-                <DataGrid ItemsSource="{Binding CouplingRows}">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="Module" Binding="{Binding Module}" Width="*" />
-                        <DataGridTextColumn Header="Files" Binding="{Binding FileCount}" Width="100" />
-                        <DataGridTextColumn Header="Cohesion %" Binding="{Binding Cohesion}" Width="120" />
-                    </DataGrid.Columns>
-                </DataGrid>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <DataGrid ItemsSource="{Binding CouplingRows}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Module" Binding="{Binding Module}" Width="*" />
+                            <DataGridTextColumn Header="Files" Binding="{Binding FileCount}" Width="100" />
+                            <DataGridTextColumn Header="Cohesion %" Binding="{Binding Cohesion}" Width="120" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <DataGrid Grid.Row="1" ItemsSource="{Binding CouplingPairs}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Uses between files" Binding="{Binding Count}" Width="180" />
+                            <DataGridTextColumn Header="Module" Binding="{Binding ModuleA}" Width="*" />
+                            <DataGridTextColumn Header="Uses module" Binding="{Binding ModuleB}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
             </TabItem>
 
             <TabItem Header="Change Coupling">

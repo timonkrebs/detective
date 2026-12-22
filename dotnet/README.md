@@ -131,8 +131,8 @@ dotnet run --project src\Detective.Wpf -- C:\path\to\repo
 ```
 
 Enter a repository path, click **Analyze**, and explore the tabs (Hotspots,
-Coupling, Change Coupling, Team Alignment, Code x-ray). The min-score slider and
-the metric/by-user toggles update results live through MemoizR.
+Coupling, Change Coupling, Team Alignment, Code x-ray). The limits for the git history,
+the min-score slider and the metric/by-user toggles update results live through MemoizR.
 
 ### Web API + Angular client
 

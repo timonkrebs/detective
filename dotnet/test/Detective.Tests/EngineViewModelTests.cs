@@ -91,7 +91,8 @@ public class EngineViewModelTests
         Assert.Equal(2, vm.Modules.Count);
         Assert.Equal(2, vm.Coupling.Dimensions.Count);
         Assert.Equal(2, vm.Hotspots.Hotspots.Count);
-        Assert.NotEmpty(vm.ChangeCouplingPairs);
+        Assert.Equal(new CouplingPair("ProjA", "ProjB", 1), Assert.Single(vm.CouplingPairs));
+        Assert.Equal(new CouplingPair("ProjA", "ProjB", 1), Assert.Single(vm.ChangeCouplingPairs));
         Assert.NotEmpty(vm.Code);
 
         // Live input: raising the min-score recomputes ONLY hotspots, reactively.
@@ -100,6 +101,25 @@ public class EngineViewModelTests
         await WaitUntil(() => vm.Status == "Done — 2 modules, 0 hotspots.");
         Assert.Empty(vm.Hotspots.Hotspots);
         Assert.Same(coupling, vm.Coupling);
+    }
+
+    [Fact]
+    public async Task ViewModel_applies_the_limits_as_they_are_entered()
+    {
+        using var repo = BuildSampleRepo();
+        repo.Git("commit", "-q", "--amend", "--no-edit", "--date", "2001-01-01T00:00:00Z");
+        var vm = new DetectiveViewModel { RepoPathInput = repo.Path };
+        await vm.AnalyzeAsync();
+        Assert.Equal(new[] { 2, 1 }, Commits());
+
+        vm.LimitCommits = 1;
+        await WaitUntil(() => Commits().SequenceEqual(new[] { 1 }));
+        vm.LimitCommits = null;
+        await WaitUntil(() => Commits().SequenceEqual(new[] { 2, 1 }));
+        vm.LimitMonths = 12;
+        await WaitUntil(() => Commits().SequenceEqual(new[] { 1, 1 }));
+
+        int[] Commits() => vm.Hotspots.Hotspots.Select(h => h.Commits).ToArray();
     }
 
     [Fact]

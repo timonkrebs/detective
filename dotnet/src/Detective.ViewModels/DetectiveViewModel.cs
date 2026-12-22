@@ -129,18 +129,22 @@ public sealed class DetectiveViewModel : ObservableObject
     }
 
     private int? _limitCommits;
+    /// <summary>Live input: the analyses of the git history only look at this many commits. Null means all.</summary>
     public int? LimitCommits
     {
         get => _limitCommits;
-        set => SetField(ref _limitCommits, value);
+        set { if (SetField(ref _limitCommits, value)) _ = UpdateAsync(SetLimits); }
     }
 
     private int? _limitMonths;
+    /// <summary>Live input: the analyses of the git history only look at this many months. Null means all.</summary>
     public int? LimitMonths
     {
         get => _limitMonths;
-        set => SetField(ref _limitMonths, value);
+        set { if (SetField(ref _limitMonths, value)) _ = UpdateAsync(SetLimits); }
     }
+
+    private Task SetLimits() => _limits.Set(new Limits { LimitCommits = LimitCommits, LimitMonths = LimitMonths });
 
     private int _minScoreInput;
     /// <summary>Live input: changing it recomputes only the hotspot analysis.</summary>
@@ -179,6 +183,7 @@ public sealed class DetectiveViewModel : ObservableObject
         {
             if (!SetField(ref _couplingResult, value)) return;
             OnPropertyChanged(nameof(CouplingRows));
+            OnPropertyChanged(nameof(CouplingPairs));
             OnPropertyChanged(nameof(Modules));
         }
     }
@@ -216,6 +221,8 @@ public sealed class DetectiveViewModel : ObservableObject
             return rows;
         }
     }
+
+    public IReadOnlyList<CouplingPair> CouplingPairs => Coupling.Pairs();
 
     public IReadOnlyList<CouplingPair> ChangeCouplingPairs => ChangeCoupling.Pairs();
 
@@ -257,7 +264,6 @@ public sealed class DetectiveViewModel : ObservableObject
         Status = $"Analyzing {RepoPathInput} ...";
         await UpdateAsync(async () =>
         {
-            await _limits.Set(new Limits { LimitCommits = LimitCommits, LimitMonths = LimitMonths });
             await _repoPath.Set(RepoPathInput.Trim());
             await _refresh.Set(await _refresh.Get() + 1);
         });
