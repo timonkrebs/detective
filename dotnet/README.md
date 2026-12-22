@@ -28,6 +28,11 @@ or with a single one in the root folder, they are the top-level folders. A file
 belongs to the module in the closest folder above it; the module `.` holds what is
 in no other one.
 
+**Coupling** follows the project files: a project sees only the projects it
+references, and files it excludes (`<Compile Remove="…" />`) do not count for it.
+Code under `#if` counts when any of its target frameworks or build configurations
+compiles it.
+
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that
 holds Angular **and** .NET code. The first run creates `config.json` there and takes

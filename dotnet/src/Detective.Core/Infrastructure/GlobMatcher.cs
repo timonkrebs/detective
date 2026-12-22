@@ -16,14 +16,15 @@ public sealed class GlobMatcher
     private readonly List<Regex> _negative = new();
     private readonly bool _hasPositive;
 
-    public GlobMatcher(IEnumerable<string> patterns)
+    public GlobMatcher(IEnumerable<string> patterns, bool ignoreCase = false)
     {
+        var options = RegexOptions.Compiled | (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None);
         foreach (var raw in patterns)
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;
             var negate = raw.StartsWith('!');
             var pattern = negate ? raw[1..] : raw;
-            (negate ? _negative : _positive).AddRange(ExpandBraces(pattern).Select(Compile));
+            (negate ? _negative : _positive).AddRange(ExpandBraces(pattern).Select(glob => Compile(glob, options)));
         }
         _hasPositive = _positive.Count > 0;
     }
@@ -46,7 +47,7 @@ public sealed class GlobMatcher
             : new[] { glob };
     }
 
-    private static Regex Compile(string glob)
+    private static Regex Compile(string glob, RegexOptions options)
     {
         glob = PathUtils.ToPosix(glob);
         var sb = new StringBuilder("^");
@@ -84,6 +85,6 @@ public sealed class GlobMatcher
             }
         }
         sb.Append('$');
-        return new Regex(sb.ToString(), RegexOptions.Compiled);
+        return new Regex(sb.ToString(), options);
     }
 }

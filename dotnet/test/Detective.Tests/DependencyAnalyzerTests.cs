@@ -55,6 +55,48 @@ public class DependencyAnalyzerTests
         Assert.Equal(new[] { "A/Extensions.cs", "A/Factory.cs", "A/Product.cs" }, deps["A/Caller.cs"]);
     }
 
+    [Theory]
+    [InlineData("object M(Factory f) => f.Create()[0];")]
+    [InlineData("object M(Factory f) => f?.Create()?[0];")]
+    [InlineData("object M(Factory f) => f.Create()[0] = 1;")]
+    [InlineData("Factory M() => new() { Table = { [0] = 1 } };")]
+    [InlineData("void M(Factory f) => f.Use(new());")]
+    [InlineData("object M(Factory f) => f.Create() + 1;")]
+    [InlineData("object M(Factory f) => -f.Create();")]
+    [InlineData("void M(Factory f) => f.Table++;")]
+    [InlineData("void M(Factory f) => f.Table += 1;")]
+    [InlineData("static object field = Factory.Default[0];")]
+    public void Members_without_a_name_count(string member)
+    {
+        var deps = Analyze(
+            ("A/A.csproj", PlainProject),
+            ("A/Caller.cs", $"class Caller {{ {member} }}"),
+            ("A/Factory.cs", "class Factory { public static Table Default; public Table Table; public Table Create() => null; public void Use(Table t) { } }"),
+            ("A/Table.cs", """
+                class Table
+                {
+                    public object this[int i] { get => i; set { } }
+                    public static Table operator +(Table t, int i) => t;
+                    public static Table operator -(Table t) => t;
+                    public static Table operator ++(Table t) => t;
+                }
+                """));
+
+        Assert.Equal(new[] { "A/Factory.cs", "A/Table.cs" }, deps["A/Caller.cs"]);
+    }
+
+    [Fact]
+    public void Built_in_operators_and_arrays_add_no_dependency()
+    {
+        var deps = Analyze(
+            ("A/A.csproj", PlainProject),
+            ("A/Caller.cs", "class Caller { bool M(Row a) => a.Kind == a.Kinds[0]; }"),
+            ("A/Row.cs", "class Row { public Kind Kind; public Kind[] Kinds; }"),
+            ("A/Kind.cs", "enum Kind { }"));
+
+        Assert.Equal(new[] { "A/Row.cs" }, deps["A/Caller.cs"]);
+    }
+
     [Fact]
     public void Members_of_extension_blocks_count()
     {
@@ -113,11 +155,154 @@ public class DependencyAnalyzerTests
             ("A/A.csproj", """<Project><ItemGroup><Compile Include="..\Shared\*.cs" /></ItemGroup></Project>"""),
             ("A/Settings.cs", "class Settings { Guard guard; }"),
             ("B/B.csproj", """<Project><ItemGroup><Compile Include="..\Shared\*.cs" /></ItemGroup></Project>"""),
-            ("B/Settings.cs", "class Settings { Guard guard; }"));
+            ("B/Settings.cs", "class Settings { Guard guard; }"),
+            ("C/C.csproj", PlainProject),
+            ("C/Settings.cs", "public class Settings { }"));
 
         Assert.Equal(new[] { "Shared/Guard.cs" }, deps["A/Settings.cs"]);
         Assert.Equal(new[] { "Shared/Guard.cs" }, deps["B/Settings.cs"]);
         Assert.Equal(new[] { "A/Settings.cs", "B/Settings.cs" }, deps["Shared/Guard.cs"]);
+    }
+
+    [Fact]
+    public void Files_a_project_excludes_do_not_count()
+    {
+        var deps = Analyze(
+            // Read before the files in the folder are added, so this has no effect.
+            ("Directory.Build.props", """<Project><ItemGroup><Compile Remove="Store.cs" /></ItemGroup></Project>"""),
+            ("Directory.Build.targets", """<Project><ItemGroup><Compile Remove="**\*.old.cs" /></ItemGroup></Project>"""),
+            ("A/A.csproj", """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <ItemGroup>
+                    <Compile Remove="legacy\**;Draft.cs" />
+                    <Compile Include="Legacy\Kept.cs" />
+                    <Compile Include="..\Shared\*.cs" Exclude="..\Shared\Other.cs" />
+                  </ItemGroup>
+                  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+                    <Compile Remove="Modern.cs" />
+                  </ItemGroup>
+                </Project>
+                """),
+            ("A/Main.cs", "class Main { Store store; Kept kept; Modern modern; Linked linked; }"),
+            ("A/Store.cs", "class Store { }"),
+            ("A/Store.old.cs", "class Store { }"),
+            ("A/Modern.cs", "class Modern { }"),
+            ("A/Draft.cs", "class Store { }"),
+            ("A/Legacy/Store.cs", "class Store { Main main; }"),
+            ("A/Legacy/Kept.cs", "class Kept { }"),
+            ("Shared/Linked.cs", "class Linked { }"),
+            ("Shared/Other.cs", "class Linked { }"));
+
+        Assert.Equal(new[] { "A/Legacy/Kept.cs", "A/Modern.cs", "A/Store.cs", "Shared/Linked.cs" }, deps["A/Main.cs"]);
+        // Shared/Other.cs belongs to no project at all, like files in a repo without projects.
+        Assert.Equal(
+            new[] { "A/Legacy/Kept.cs", "A/Main.cs", "A/Modern.cs", "A/Store.cs", "Shared/Linked.cs", "Shared/Other.cs" },
+            deps.Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Files_excluded_from_one_project_can_belong_to_another()
+    {
+        var deps = Analyze(
+            ("A/A.csproj", """<Project><ItemGroup><Compile Remove="Tests\**;Fake.cs" /></ItemGroup></Project>"""),
+            ("A/One.cs", "public class One { }"),
+            ("A/Fake.cs", "class Fake { One one; }"),
+            ("A/Tests/Tests.csproj", """
+                <Project><ItemGroup>
+                  <ProjectReference Include="..\A.csproj" />
+                  <Compile Include="..\Fake.cs" />
+                </ItemGroup></Project>
+                """),
+            ("A/Tests/OneTests.cs", "class OneTests { One one; Fake fake; }"));
+
+        Assert.Equal(new[] { "A/Fake.cs", "A/One.cs" }, deps["A/Tests/OneTests.cs"]);
+        Assert.Equal(new[] { "A/One.cs" }, deps["A/Fake.cs"]);
+    }
+
+    [Theory]
+    [InlineData("<TargetFramework>net8.0</TargetFramework>", "Core Net8OrLater Slow")]
+    [InlineData("<TargetFramework>net6.0-windows</TargetFramework>", "Core Slow Windows")]
+    [InlineData("<TargetFramework>netstandard2.0</TargetFramework>", "Slow Standard")]
+    [InlineData("<TargetFrameworks>net48;net8.0</TargetFrameworks>", "Core Framework Net8OrLater Slow")]
+    [InlineData("<TargetFramework>net6.0</TargetFramework><DefineConstants>$(DefineConstants);FAST</DefineConstants>", "Core Fast")]
+    [InlineData("<TargetFramework>net6.0</TargetFramework><DefineConstants Condition=\"$(X)\">$(DefineConstants);FAST</DefineConstants>", "Core Fast Slow")]
+    // Old project files: constants for each configuration, none for the framework.
+    [InlineData("<TargetFrameworkVersion>v4.8</TargetFrameworkVersion><DefineConstants>OLD,FAST TRACE</DefineConstants>", "Fast")]
+    [InlineData("<TargetFrameworkVersion>v4.8</TargetFrameworkVersion><DefineConstants Condition=\"$(X)\">FAST</DefineConstants>", "Fast Slow")]
+    // Unknown frameworks could be any.
+    [InlineData("<TargetFrameworks>$(LibraryFrameworks)</TargetFrameworks>", "Core Framework Net8OrLater Slow Standard")]
+    [InlineData("", "Core Framework Net8OrLater Slow Standard")]
+    public void Conditional_code_counts_when_the_project_defines_its_symbols(string properties, string used)
+    {
+        const string code = """
+            class Main
+            {
+            #if NETCOREAPP
+                Core core;
+            #elif NETFRAMEWORK
+                Framework framework;
+            #elif NETSTANDARD
+                Standard standard;
+            #endif
+            #if NET8_0_OR_GREATER
+                Net8OrLater net8OrLater;
+            #endif
+            #if WINDOWS
+                Windows windows;
+            #endif
+            #if FAST
+                Fast fast;
+            #else
+                Slow slow;
+            #endif
+            #if NEVER
+                Never never;
+            #endif
+            }
+            """;
+        var types = "Core Framework Standard Net8OrLater Windows Fast Slow Never".Split(' ');
+
+        var deps = Analyze(types.Select(type => ($"A/{type}.cs", $"class {type} {{ }}"))
+            .Append(("A/A.csproj", $"<Project><PropertyGroup>{properties}</PropertyGroup></Project>"))
+            .Append(("A/Main.cs", code)).ToArray());
+
+        Assert.Equal(used, string.Join(' ', deps["A/Main.cs"].Select(Path.GetFileNameWithoutExtension)));
+    }
+
+    [Fact]
+    public void Code_for_any_framework_and_configuration_counts()
+    {
+        var deps = Analyze(
+            ("Lib/Lib.csproj", "<Project><PropertyGroup><TargetFrameworks>net8.0;net48</TargetFrameworks></PropertyGroup></Project>"),
+            ("Lib/Clock.cs", "#if NETFRAMEWORK\npublic class Clock { }\n#endif"),
+            ("Lib/Timer.cs", "#if NET\npublic class Timer { }\n#else\npublic class Timer { Clock clock; }\n#endif"),
+            ("App/App.csproj", References(@"..\Lib\Lib.csproj")),
+            ("App/Main.cs", "class Main {\n#if DEBUG\nClock clock;\n#else\nTimer timer;\n#endif\n}"));
+
+        Assert.Equal(new[] { "Lib/Clock.cs", "Lib/Timer.cs" }, deps["App/Main.cs"]);
+        Assert.Equal(new[] { "Lib/Clock.cs" }, deps["Lib/Timer.cs"]);
+    }
+
+    [Fact]
+    public void Conditional_references_never_replace_real_ones()
+    {
+        // MSBuild reads the condition: only test projects get the helpers.
+        const string targets = """
+            <Project><ItemGroup Condition="$(MSBuildProjectName.EndsWith('Tests'))">
+              <ProjectReference Include="$(MSBuildThisFileDirectory)Helpers\Helpers.csproj" />
+            </ItemGroup></Project>
+            """;
+        var deps = Analyze(
+            ("Directory.Build.targets", targets),
+            ("Base/Base.csproj", PlainProject),
+            ("Base/Model.cs", "public class Model { }"),
+            ("Base.Tests/Base.Tests.csproj", PlainProject),
+            ("Base.Tests/ModelTests.cs", "class ModelTests { Helper helper; Model model; }"),
+            ("Helpers/Helpers.csproj", References(@"..\Base\Base.csproj")),
+            ("Helpers/Helper.cs", "public class Helper { Model model; }"));
+
+        Assert.Equal(new[] { "Base/Model.cs" }, deps["Helpers/Helper.cs"]);
+        Assert.Equal(new[] { "Base/Model.cs", "Helpers/Helper.cs" }, deps["Base.Tests/ModelTests.cs"]);
     }
 
     [Fact]
@@ -181,16 +366,27 @@ public class DependencyAnalyzerTests
         }
     }
 
-    [Fact]
-    public void Large_tables_in_fields_do_not_slow_down_the_analysis()
+    [Theory]
+    [InlineData("new Row(typeof(Row), Row.Create(1))")]
+    [InlineData("new(typeof(Row), Row.Default[1] + Row.Default[2])")]
+    public void Large_tables_in_fields_do_not_slow_down_the_analysis(string row)
     {
-        var rows = string.Join(", ", Enumerable.Range(0, 2000).Select(i => $"new Row(typeof(Row), Row.Create({i}))"));
+        var rows = string.Join(", ", Enumerable.Repeat(row, 2000));
         var watch = Stopwatch.StartNew();
 
         var deps = Analyze(
             ("A/A.csproj", PlainProject),
             ("A/Table.cs", $"class Table {{ static readonly Row[] Rows = {{ {rows} }}; }}"),
-            ("A/Row.cs", "class Row { public Row(object a, object b) { } public static Row Create(int i) => null; }"));
+            ("A/Row.cs", """
+                class Row
+                {
+                    public Row(object a, object b) { }
+                    public static Row Default;
+                    public static Row Create(int i) => null;
+                    public Row this[int i] => null;
+                    public static Row operator +(Row a, Row b) => a;
+                }
+                """));
 
         Assert.Equal(new[] { "A/Row.cs" }, deps["A/Table.cs"]);
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15), $"took {watch.Elapsed}");
