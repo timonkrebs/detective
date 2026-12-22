@@ -1,3 +1,4 @@
+using Basic.Reference.Assemblies;
 using Detective.Core.Infrastructure;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -19,18 +20,6 @@ namespace Detective.Core.Roslyn;
 public static class RoslynDependencyAnalyzer
 {
     private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Preview);
-
-    // Only the runtime's own assemblies. The rest of this process (Roslyn, MemoizR,
-    // Detective itself) would compete with the source of a repo that contains them.
-    private static readonly Lazy<List<MetadataReference>> Framework = new(() =>
-    {
-        var runtime = Path.GetDirectoryName(typeof(object).Assembly.Location);
-        var assemblies = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ?? string.Empty;
-        return assemblies.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Where(path => Path.GetDirectoryName(path) == runtime)
-            .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
-            .ToList();
-    });
 
     public static Dictionary<string, List<string>> BuildDeps(string repoPath, IEnumerable<string> fileGlobs)
     {
@@ -112,7 +101,9 @@ public static class RoslynDependencyAnalyzer
         CSharpCompilation Create(CSharpProject project, IEnumerable<string> files) => CSharpCompilation.Create(
             "project" + compilations.Count,
             files.Select(f => trees[f]).Append(CSharpSyntaxTree.ParseText(project.GlobalUsings, ParseOptions)),
-            Framework.Value.Concat(Reachable(project)
+            // Not the assemblies of this process: depending on how it was published they are missing or
+            // mixed with others (Roslyn, MemoizR, Detective itself) that a repo may contain as source.
+            Net80.References.All.Concat<MetadataReference>(Reachable(project)
                 .Select(folder => compilations.GetValueOrDefault(folder)?.ToMetadataReference())
                 .OfType<MetadataReference>()),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
