@@ -4,60 +4,88 @@ using Detective.Core.Model;
 namespace Detective.Core.Infrastructure;
 
 /// <summary>
-/// Loads (and, on first run, scaffolds) <c>.detective/config.json</c>. For a .NET
-/// repository the scopes default to the directories that contain a
-/// <c>.csproj</c> — i.e. the projects/modules — mirroring how the original tool
-/// inferred modules from an Nx/TypeScript workspace.
+/// Loads (and, on first run, scaffolds) the configuration of a repository. The
+/// scopes default to the directories that contain a <c>.csproj</c> — i.e. the
+/// projects/modules — mirroring how the original tool inferred modules from an
+/// Nx/TypeScript workspace.
 /// </summary>
 public static class ConfigService
 {
+    // Written by the TypeScript version when it analyzes the same repository.
+    private const string TypeScriptConfig = ".detective/config.json";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
         PropertyNameCaseInsensitive = true,
     };
 
-    public static Config LoadOrCreate(AnalysisOptions options)
+    // Requests load the config in parallel, while another one may be saving it.
+    private static readonly object FileAccess = new();
+
+    public static Config LoadOrCreate(string repoPath, string configPath)
     {
-        var repoPath = options.ResolvedPath;
-        var configPath = Path.Combine(repoPath, options.ConfigPath);
-
-        Config config;
-        if (File.Exists(configPath))
+        lock (FileAccess)
         {
-            config = JsonSerializer.Deserialize<Config>(File.ReadAllText(configPath), JsonOptions)
-                     ?? new Config();
-        }
-        else
-        {
-            config = CreateDefault(repoPath);
-            Save(config, configPath);
-        }
+            if (!File.Exists(configPath)) Save(CreateDefault(repoPath), configPath);
 
-        config.Scopes.Sort(StringComparer.Ordinal);
-        return config;
+            var config = Read(configPath);
+            config.Scopes.Sort(StringComparer.Ordinal);
+            return config;
+        }
     }
 
     public static void Save(Config config, string configPath)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(configPath)!);
-        File.WriteAllText(configPath, JsonSerializer.Serialize(config, JsonOptions));
+        lock (FileAccess)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(configPath)!);
+            File.WriteAllText(configPath, JsonSerializer.Serialize(config, JsonOptions));
+        }
     }
 
-    private static Config CreateDefault(string repoPath) => new()
+    private static Config Read(string configPath)
     {
-        Scopes = DetectScopes(repoPath),
-        Filter = new Filter
+        try
         {
-            Files = new List<string> { "**/*.cs", "!**/obj/**", "!**/bin/**" },
-            Logs = new List<string>(),
-        },
-        Teams = new Dictionary<string, List<string>>
+            return JsonSerializer.Deserialize<Config>(File.ReadAllText(configPath), JsonOptions) ?? new Config();
+        }
+        catch (JsonException e)
         {
-            ["example-team-a"] = new() { "John Doe", "Jane Doe" },
-            ["example-team-b"] = new() { "Max Muster", "Susi Sorglos" },
-        },
-    };
+            throw new InvalidDataException($"{configPath} is not a valid configuration: {e.Message}", e);
+        }
+    }
+
+    private static Config CreateDefault(string repoPath)
+    {
+        var shared = ReadTypeScriptConfig(repoPath);
+        return new Config
+        {
+            Scopes = DetectScopes(repoPath),
+            Filter = new Filter
+            {
+                Files = new List<string> { "**/*.cs", "!**/obj/**", "!**/bin/**" },
+                Logs = shared?.Filter.Logs ?? new List<string>(),
+            },
+            Teams = shared?.Teams ?? new Dictionary<string, List<string>>
+            {
+                ["example-team-a"] = new() { "John Doe", "Jane Doe" },
+                ["example-team-b"] = new() { "Max Muster", "Susi Sorglos" },
+            },
+            Aliases = shared?.Aliases ?? new Dictionary<string, string>(),
+        };
+    }
+
+    /// <summary>
+    /// In a repository with Angular and .NET code both versions share the people, but
+    /// not the modules: scopes and file filters of one make no sense for the other.
+    /// </summary>
+    private static Config? ReadTypeScriptConfig(string repoPath)
+    {
+        var path = Path.Combine(repoPath, TypeScriptConfig);
+        try { return File.Exists(path) ? Read(path) : null; }
+        catch (InvalidDataException) { return null; }
+    }
 
     /// <summary>Modules = folders containing a .csproj (fallback: top-level folders).</summary>
     public static List<string> DetectScopes(string repoPath)

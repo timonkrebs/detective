@@ -7,7 +7,7 @@ using Detective.Core.Roslyn;
 namespace Detective.Core;
 
 /// <summary>
-/// High-level facade over the analysis engine. Owns config loading, the git log
+/// High-level facade over the analysis engine. Owns the config file, the git log
 /// cache and the (lazily built) Roslyn dependency map, and exposes one method
 /// per analysis. This is what both the CLI and the WPF view models call.
 /// </summary>
@@ -15,18 +15,24 @@ public sealed class DetectiveEngine
 {
     private readonly AnalysisOptions _options;
     private readonly GitLogProvider _git;
-    private readonly Lazy<Config> _config;
-    private Dictionary<string, List<string>>? _deps;
+    private readonly object _depsLock = new();
+    private (string Files, Dictionary<string, List<string>> Map)? _deps;
 
     public DetectiveEngine(AnalysisOptions options)
     {
         _options = options;
-        _git = new GitLogProvider(options.ResolvedPath);
-        _config = new Lazy<Config>(() => ConfigService.LoadOrCreate(_options));
+        RepoPath = GitLogProvider.FindRoot(options.ResolvedPath);
+        _git = new GitLogProvider(RepoPath);
     }
 
-    public string RepoPath => _options.ResolvedPath;
-    public Config Config => _config.Value;
+    /// <summary>Root of the analyzed repository; the configured path may be any folder in it.</summary>
+    public string RepoPath { get; }
+
+    /// <summary>Read from disk on every access, so that a change applies to the next analysis.</summary>
+    public Config Config => ConfigService.LoadOrCreate(RepoPath, ConfigPath);
+    public void SaveConfig(Config config) => ConfigService.Save(config, ConfigPath);
+    private string ConfigPath => Path.Combine(RepoPath, _options.ConfigPath);
+
     public bool IsRepo() => _git.IsRepo();
 
     public string GetLog(bool forceRefresh = false) => _git.GetLog(forceRefresh);
@@ -36,11 +42,17 @@ public sealed class DetectiveEngine
     public bool IsStale() => _git.IsStale();
 
     /// <summary>File count per scope — the .NET equivalent of <c>calcModuleInfo</c>.</summary>
-    public ModuleInfo ModuleInfo() =>
-        new() { FileCount = CouplingAnalyzer.CalcFileCount(Deps(), Config.Scopes) };
+    public ModuleInfo ModuleInfo()
+    {
+        var config = Config;
+        return new ModuleInfo { FileCount = CouplingAnalyzer.CalcFileCount(Deps(config), config.Scopes) };
+    }
 
-    public CouplingResult Coupling() =>
-        CouplingAnalyzer.Calc(Deps(), Config);
+    public CouplingResult Coupling()
+    {
+        var config = Config;
+        return CouplingAnalyzer.Calc(Deps(config), config);
+    }
 
     public ChangeCouplingResult ChangeCoupling(Limits? limits = null) =>
         ChangeCouplingAnalyzer.Calc(GetLog(), Config, limits ?? Limits.None);
@@ -57,8 +69,7 @@ public sealed class DetectiveEngine
     /// <summary>Roslyn x-ray over every analyzed C# file in the working tree.</summary>
     public List<CodeMetrics> CodeMetrics()
     {
-        var filter = new GlobMatcher(
-            Config.Filter.Files is { Count: > 0 } f ? f : new List<string> { "**/*.cs" });
+        var filter = new GlobMatcher(AnalyzedFiles(Config));
         var metrics = new List<CodeMetrics>();
         foreach (var file in SourceFiles.Find(RepoPath, ".cs").Where(filter.IsMatch))
         {
@@ -69,8 +80,18 @@ public sealed class DetectiveEngine
         return metrics;
     }
 
-    private Dictionary<string, List<string>> Deps() =>
-        _deps ??= RoslynDependencyAnalyzer.BuildDeps(
-            RepoPath,
-            Config.Filter.Files is { Count: > 0 } f ? f : new List<string> { "**/*.cs" });
+    /// <summary>Expensive, therefore kept until the file filter changes.</summary>
+    private Dictionary<string, List<string>> Deps(Config config)
+    {
+        var globs = AnalyzedFiles(config);
+        var files = string.Join('\n', globs);
+        lock (_depsLock)
+        {
+            if (_deps?.Files != files) _deps = (files, RoslynDependencyAnalyzer.BuildDeps(RepoPath, globs));
+            return _deps.Value.Map;
+        }
+    }
+
+    private static List<string> AnalyzedFiles(Config config) =>
+        config.Filter.Files is { Count: > 0 } files ? files : new List<string> { "**/*.cs" };
 }

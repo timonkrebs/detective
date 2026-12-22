@@ -1,5 +1,4 @@
 using Detective.Core;
-using Detective.Core.Infrastructure;
 using Detective.Core.Model;
 using System.Collections.Concurrent;
 
@@ -15,8 +14,8 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
 
 var app = builder.Build();
 
-// The repo this API analyzes. Defaults to CWD (like the original Node backend);
-// override per-request with ?path= or globally with DETECTIVE_REPO.
+// The repo this API analyzes. Defaults to the one around the CWD (like the original
+// Node backend); override per-request with ?path= or globally with DETECTIVE_REPO.
 var defaultRepo = Environment.GetEnvironmentVariable("DETECTIVE_REPO") ?? Directory.GetCurrentDirectory();
 var engines = new ConcurrentDictionary<string, DetectiveEngine>();
 DetectiveEngine EngineFor(HttpRequest req)
@@ -54,15 +53,7 @@ app.UseSwaggerUI();
 // ---- Config -----------------------------------------------------------------
 app.MapGet("/api/config", (HttpRequest req) => Run(req, e => e.Config));
 app.MapPost("/api/config", (HttpRequest req, Config config) =>
-{
-    try
-    {
-        var engine = EngineFor(req);
-        ConfigService.Save(config, Path.Combine(engine.RepoPath, ".detective", "config.json"));
-        return Results.Ok(new { });
-    }
-    catch (Exception e) { return Results.Json(new { error = e.Message }, statusCode: 500); }
-});
+    Run(req, e => { e.SaveConfig(config); return new { }; }));
 
 // ---- Status & cache ---------------------------------------------------------
 app.MapGet("/api/status", (HttpRequest req) => Run(req, e => new { commits = e.CommitCount() }));

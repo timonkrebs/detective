@@ -17,6 +17,18 @@ public sealed class TempGitRepo : IDisposable
         Git("config", "commit.gpgsign", "false");
     }
 
+    /// <summary>The projects A and B with one class each, in a single commit.</summary>
+    public static TempGitRepo WithTwoProjects()
+    {
+        var repo = new TempGitRepo();
+        repo.Write("A/A.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        repo.Write("A/One.cs", "class One { }");
+        repo.Write("B/B.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        repo.Write("B/Two.cs", "class Two { }");
+        repo.Commit("init");
+        return repo;
+    }
+
     public void Write(string relativePath, string content)
     {
         var full = System.IO.Path.Combine(Path, relativePath.Replace('/', System.IO.Path.DirectorySeparatorChar));

@@ -1,10 +1,11 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Detective.Core.Model;
 
 /// <summary>
-/// Persisted analysis configuration (<c>.detective/config.json</c>). Mirrors the
-/// original TypeScript <c>Config</c> type. For .NET projects the <see cref="Scopes"/>
+/// Persisted analysis configuration (<c>.detective/dotnet/config.json</c>). Mirrors
+/// the original TypeScript <c>Config</c> type. For .NET projects the <see cref="Scopes"/>
 /// are typically the directories that contain a <c>.csproj</c> (i.e. the modules).
 /// </summary>
 public sealed class Config
@@ -31,6 +32,10 @@ public sealed class Config
     /// <summary>Optional entry-point globs (reserved; auto-detection is used otherwise).</summary>
     [JsonPropertyName("entries")]
     public List<string> Entries { get; set; } = new();
+
+    /// <summary>Settings only a client knows (e.g. the Angular app's <c>focus</c>), kept when saving.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ClientSettings { get; set; }
 }
 
 public sealed class Filter

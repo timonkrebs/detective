@@ -25,6 +25,11 @@ For a .NET repository, **modules ("scopes") are auto-detected as the directories
 that contain a `.csproj`** — the natural unit of modularity in .NET — mirroring
 how the original inferred modules from an Nx/TypeScript workspace.
 
+Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
+next to those of the TypeScript version, so both can analyze a repository that
+holds Angular **and** .NET code. The first run creates `config.json` there and takes
+over the teams, aliases and log filters of an existing `.detective/config.json`.
+
 ## Solution layout
 
 ```
@@ -128,7 +133,8 @@ unchanged.
 # API only (analyzes the given repo); Swagger UI at http://localhost:3334/swagger
 DETECTIVE_REPO=/path/to/repo dotnet run --project dotnet/src/Detective.Api
 
-# API + Angular dev server together (proxy forwards /api -> :3334):
+# API + Angular dev server together (proxy forwards /api -> :3334).
+# Analyzes this repository unless DETECTIVE_REPO names another one:
 ./dotnet/dev.sh
 ```
 

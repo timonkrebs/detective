@@ -153,6 +153,9 @@ public class EngineViewModelTests
         using var noCommits = new TempGitRepo();
         noCommits.Write("ProjC/ProjC.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
         noCommits.Write("ProjC/Only.cs", "class Only { }");
+        using var brokenConfig = BuildSampleRepo();
+        brokenConfig.Write(".detective/dotnet/config.json", "{ \"scopes\": [");
+        var missing = Path.Combine(good.Path, "missing", "folder");
         var vm = new DetectiveViewModel();
 
         for (var i = 0; i < 2; i++)
@@ -168,6 +171,14 @@ public class EngineViewModelTests
             Assert.Empty(vm.Hotspots.Hotspots);
             Assert.Empty(vm.TeamRows);
             Assert.Equal(new[] { "ProjC" }, vm.Modules);
+
+            await Analyze(brokenConfig.Path);
+            Assert.Contains("config.json is not a valid configuration", vm.Status);
+            Assert.Empty(vm.Modules);
+            Assert.Empty(vm.Code);
+
+            await Analyze(missing);
+            Assert.Equal($"'{missing}' is not a git repository.", vm.Status);
         }
 
         Task Analyze(string path)

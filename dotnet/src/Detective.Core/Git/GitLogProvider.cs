@@ -1,78 +1,112 @@
+using System.Collections.Concurrent;
+
 namespace Detective.Core.Git;
 
 /// <summary>
 /// Produces and caches the raw <c>git log --numstat</c> output for a repository.
-/// The full (unlimited) log is cached under <c>.detective/log</c> and invalidated
-/// by the current tree hash, exactly like the original tool's log cache; commit
+/// The full (unlimited) log is cached and renewed when <c>HEAD</c> moves; commit
 /// and date limits are applied later by <see cref="GitLogParser"/>.
 /// </summary>
 public sealed class GitLogProvider
 {
-    public const string DetectiveDir = ".detective";
-    private const string LogFile = "log";
-    private const string HashFile = "hash";
+    // Not in .detective itself: the TypeScript version keeps a log in its own format there.
+    private const string CacheFile = ".detective/dotnet/log";
 
     // ISO-8601 author date (%aI) keeps date parsing culture-invariant on .NET.
-    private static readonly string[] LogArgs =
-    {
-        "log", "--numstat", "--pretty=format:\"%an <%ae>,%aI%x09%H,%s\""
-    };
+    private const string Format = "\"%an <%ae>,%aI%x09%H,%s\"";
+
+    // One per repository, shared by all engines: whoever comes first fills the cache.
+    private static readonly ConcurrentDictionary<string, object> Locks = new();
 
     private readonly string _repoPath;
+    private readonly string _cachePath;
 
-    public GitLogProvider(string repoPath) => _repoPath = repoPath;
+    public GitLogProvider(string repoPath)
+    {
+        _repoPath = repoPath;
+        _cachePath = Path.Combine(repoPath, CacheFile);
+    }
+
+    /// <summary>The root of the repository the folder belongs to, or the folder itself outside of git.</summary>
+    public static string FindRoot(string folder)
+    {
+        for (var current = new DirectoryInfo(folder); current is { Exists: true }; current = current.Parent)
+            if (Path.Exists(Path.Combine(current.FullName, ".git"))) // a file in worktrees and submodules
+                return current.FullName;
+        return folder;
+    }
 
     public bool IsRepo()
     {
+        if (!Directory.Exists(_repoPath)) return false;
         var (code, _, _) = ProcessRunner.Run("git", new[] { "rev-parse", "--is-inside-work-tree" }, _repoPath);
         return code == 0;
     }
 
-    public string TreeHash()
+    public string CommitCount() => Git("rev-list", "--count", "HEAD").Trim();
+
+    /// <summary>True when there is no cached log or commits were added since it was written.</summary>
+    public bool IsStale()
     {
-        var (code, outp, err) = ProcessRunner.Run("git", new[] { "rev-parse", "HEAD^{tree}" }, _repoPath);
-        if (code != 0) throw new InvalidOperationException($"git tree hash failed: {err}");
-        return outp.Trim();
+        using var cache = OpenCache(CacheKey());
+        return cache is null;
     }
 
-    public string CommitCount()
-    {
-        var (code, outp, err) = ProcessRunner.Run("git", new[] { "rev-list", "--count", "HEAD" }, _repoPath);
-        if (code != 0) throw new InvalidOperationException($"git rev-list failed: {err}");
-        return outp.Trim();
-    }
-
-    /// <summary>True when the cached log is missing or the tree changed since it was written.</summary>
-    public bool IsStale() =>
-        !File.Exists(HashPath) || File.ReadAllText(HashPath).Trim() != TreeHash();
-
-    private string DetectivePath => Path.Combine(_repoPath, DetectiveDir);
-    private string LogPath => Path.Combine(DetectivePath, LogFile);
-    private string HashPath => Path.Combine(DetectivePath, HashFile);
-
-    /// <summary>Returns the cached log, refreshing it when the tree hash changed.</summary>
+    /// <summary>Returns the git log, from the cache as long as <c>HEAD</c> has not moved.</summary>
     public string GetLog(bool forceRefresh = false)
     {
-        Directory.CreateDirectory(DetectivePath);
-        var current = TreeHash();
-        var cachedHash = File.Exists(HashPath) ? File.ReadAllText(HashPath).Trim() : null;
+        lock (Locks.GetOrAdd(_repoPath, _ => new object()))
+        {
+            var key = CacheKey();
+            using (var cache = forceRefresh ? null : OpenCache(key))
+                if (cache != null) return cache.ReadToEnd();
 
-        if (!forceRefresh && cachedHash == current && File.Exists(LogPath))
-            return File.ReadAllText(LogPath);
-
-        var log = RunFullLog();
-        File.WriteAllText(LogPath, log);
-        File.WriteAllText(HashPath, current);
-        return log;
+            var log = Git("log", "--numstat", "--pretty=format:" + Format);
+            WriteCache(key, log);
+            return log;
+        }
     }
 
     /// <summary>Force a cache fill (used by the CLI <c>--fill-cache</c> switch).</summary>
     public void FillCache() => GetLog(forceRefresh: true);
 
-    private string RunFullLog()
+    /// <summary>What the cached log depends on. Stored as the first line of the cache file.</summary>
+    private string CacheKey() => Git("log", "-1", "--format=%H").Trim() + " " + Format;
+
+    /// <summary>The cached log, or null when it is missing or was written for another key.</summary>
+    private StreamReader? OpenCache(string key)
     {
-        var (code, outp, err) = ProcessRunner.Run("git", LogArgs, _repoPath);
-        if (code != 0) throw new InvalidOperationException($"git log failed: {err}");
-        return outp;
+        if (!File.Exists(_cachePath)) return null;
+        var reader = new StreamReader(_cachePath);
+        if (reader.ReadLine() == key) return reader;
+        reader.Dispose();
+        return null;
+    }
+
+    private void WriteCache(string key, string log)
+    {
+        // Replaced in one step, so that no other process ever reads a half-written log.
+        var temp = $"{_cachePath}.{Environment.ProcessId}.tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_cachePath)!);
+            try
+            {
+                File.WriteAllText(temp, key + "\n" + log);
+                File.Move(temp, _cachePath, overwrite: true);
+            }
+            finally { File.Delete(temp); }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The cache only saves time. Windows, for one, refuses to replace a file another process has open.
+        }
+    }
+
+    private string Git(params string[] args)
+    {
+        var (code, output, error) = ProcessRunner.Run("git", args, _repoPath);
+        if (code != 0) throw new InvalidOperationException($"git {args[0]} failed: {error.Trim()}");
+        return output;
     }
 }
