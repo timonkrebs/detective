@@ -9,9 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- MemoizR powers the reactive state: signals -> memoized analyses -> reactions. -->
+    <!-- MemoizR powers the reactive state: signals -> memoized analyses -> bindable properties. -->
     <PackageReference Include="memoizr" Version="0.1.4" />
-    <PackageReference Include="memoizr.reactive" Version="0.1.4" />
   </ItemGroup>
 
   <ItemGroup>

@@ -80,39 +80,106 @@ public class EngineViewModelTests
     public async Task ViewModel_reactively_populates_and_recomputes()
     {
         using var repo = BuildSampleRepo();
-        var ctx = new ImmediateSynchronizationContext();
-        var vm = new DetectiveViewModel(ctx) { RepoPathInput = repo.Path };
+        var vm = new DetectiveViewModel { RepoPathInput = repo.Path };
 
         await vm.AnalyzeAsync();
 
-        Assert.Contains("Done", vm.Status);
+        Assert.Equal("Done — 2 modules, 2 hotspots.", vm.Status);
         Assert.Equal(2, vm.Modules.Count);
-
-        // MemoizR reactions push results into the bindable properties.
-        Assert.True(await WaitUntil(() => vm.Coupling.Dimensions.Count == 2));
-        Assert.True(await WaitUntil(() => vm.Hotspots.Hotspots.Count > 0));
-        var withAll = vm.Hotspots.Hotspots.Count;
+        Assert.Equal(2, vm.Coupling.Dimensions.Count);
+        Assert.Equal(2, vm.Hotspots.Hotspots.Count);
+        Assert.NotEmpty(vm.ChangeCouplingPairs);
+        Assert.NotEmpty(vm.Code);
 
         // Live input: raising the min-score recomputes ONLY hotspots, reactively.
+        var coupling = vm.Coupling;
         vm.MinScoreInput = 100_000;
-        Assert.True(await WaitUntil(() => vm.Hotspots.Hotspots.Count < withAll));
+        await WaitUntil(() => vm.Status == "Done — 2 modules, 0 hotspots.");
+        Assert.Empty(vm.Hotspots.Hotspots);
+        Assert.Same(coupling, vm.Coupling);
     }
 
-    private static async Task<bool> WaitUntil(Func<bool> condition, int timeoutMs = 15000)
+    [Fact]
+    public async Task ViewModel_shows_the_real_authors()
+    {
+        using var repo = BuildSampleRepo();
+        var vm = new DetectiveViewModel { RepoPathInput = repo.Path };
+        await vm.AnalyzeAsync();
+
+        vm.ByUserInput = true;
+
+        await WaitUntil(() => vm.TeamRows.Count == 2 && vm.TeamRows.All(row => row.Team == "Test User"));
+    }
+
+    /// <summary>MemoizR loses track of a memo's inputs when a garbage collection hits its evaluation.</summary>
+    [Fact]
+    public async Task ViewModel_follows_its_inputs_despite_garbage_collections()
+    {
+        using var repo = BuildSampleRepo();
+        using var stop = new CancellationTokenSource();
+        var collector = Task.Run(() =>
+        {
+            // The pause lets the other threads run: every update still sees several collections.
+            while (!stop.IsCancellationRequested) { GC.Collect(); Thread.Sleep(1); }
+        });
+        try
+        {
+            var vm = new DetectiveViewModel { RepoPathInput = repo.Path };
+            await vm.AnalyzeAsync();
+
+            for (var i = 0; i < 5; i++)
+            {
+                vm.MinScoreInput = 100_000;
+                await WaitUntil(() => vm.Hotspots.Hotspots.Count == 0);
+                vm.MinScoreInput = 0;
+                await WaitUntil(() => vm.Hotspots.Hotspots.Count == 2);
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            await collector;
+        }
+    }
+
+    [Fact]
+    public async Task ViewModel_reports_failures_and_recovers_from_them()
+    {
+        using var good = BuildSampleRepo();
+        using var noCommits = new TempGitRepo();
+        noCommits.Write("ProjC/ProjC.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        noCommits.Write("ProjC/Only.cs", "class Only { }");
+        var vm = new DetectiveViewModel();
+
+        for (var i = 0; i < 2; i++)
+        {
+            await Analyze(good.Path);
+            Assert.Equal("Done — 2 modules, 2 hotspots.", vm.Status);
+            Assert.NotEmpty(vm.TeamRows);
+            Assert.NotEmpty(vm.ChangeCouplingPairs);
+
+            // The static analyses do not need the git log.
+            await Analyze(noCommits.Path);
+            Assert.StartsWith("Hotspots, Change Coupling, Team Alignment failed: ", vm.Status);
+            Assert.Empty(vm.Hotspots.Hotspots);
+            Assert.Empty(vm.TeamRows);
+            Assert.Equal(new[] { "ProjC" }, vm.Modules);
+        }
+
+        Task Analyze(string path)
+        {
+            vm.RepoPathInput = path;
+            return vm.AnalyzeAsync();
+        }
+    }
+
+    private static async Task WaitUntil(Func<bool> condition)
     {
         var sw = Stopwatch.StartNew();
-        while (sw.ElapsedMilliseconds < timeoutMs)
+        while (!condition())
         {
-            if (condition()) return true;
-            await Task.Delay(50);
+            Assert.True(sw.ElapsedMilliseconds < 15000, "The expected state was not reached in time.");
+            await Task.Delay(20);
         }
-        return condition();
     }
-}
-
-/// <summary>Runs posted callbacks inline so MemoizR reactions are deterministic in tests.</summary>
-internal sealed class ImmediateSynchronizationContext : SynchronizationContext
-{
-    public override void Post(SendOrPostCallback d, object? state) => d(state);
-    public override void Send(SendOrPostCallback d, object? state) => d(state);
 }

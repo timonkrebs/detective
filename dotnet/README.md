@@ -7,7 +7,7 @@ on [MemoizR](https://github.com/timonkrebs/MemoizR).
 
 Where the original analyzes TypeScript/Angular workspaces and renders in Angular
 with `@ngrx/signals`, this port analyzes C# projects and renders in WPF with
-MemoizR signals/memos/reactions.
+MemoizR signals and memos.
 
 ## What it does
 
@@ -34,7 +34,7 @@ dotnet/
     Detective.ViewModels/  net8.0          Reactive store built on MemoizR.
     Detective.Api/         net8.0          ASP.NET Core Web API + Angular host.
     Detective.Cli/         net8.0          Console runner (great for CI / headless).
-    Detective.Wpf/         net8.0-windows  WPF/XAML shell (Windows-only build).
+    Detective.Wpf/         net8.0-windows  WPF/XAML shell (runs on Windows only).
   test/
     Detective.Tests/       net8.0          xUnit tests for Core + ViewModels.
 ```
@@ -46,39 +46,36 @@ engine powers all three front ends (CLI, WPF, Web/Angular) — no duplicated log
 ## How MemoizR powers the UI
 
 `DetectiveViewModel` is the state container. It models the UI as a reactive graph
-— the .NET counterpart of an `@ngrx/signals` store:
+— the .NET counterpart of an `@ngrx/signals` store. The inputs are **signals**, and
+every analysis is a **memo** that runs again only when something it reads has changed:
 
-```
- Signals (inputs)              MemoizR (derived)            Reactions (effects)
- ───────────────              ─────────────────            ───────────────────
- repoPath  ─┐
- limits    ─┼──▶ engine ──┬──▶ coupling        ─────▶ CreateReaction ─▶ Coupling
- refresh   ─┘             ├──▶ changeCoupling  ─────▶ CreateReaction ─▶ ChangeCoupling
- minScore  ───────────────┼──▶ hotspots        ─────▶ CreateReaction ─▶ Hotspots
- metric    ───────────────┘
- byUser    ──────────────────▶ team            ─────▶ CreateReaction ─▶ TeamAlignment
-```
+| Memo | Reads | Shown as |
+| --- | --- | --- |
+| `engine` | `repoPath`, `refresh` | |
+| `coupling` | `engine` | `Coupling` |
+| `code` | `engine` | `Code` |
+| `changeCoupling` | `engine`, `limits` | `ChangeCoupling` |
+| `hotspots` | `engine`, `limits`, `minScore`, `metric` | `Hotspots` |
+| `team` | `engine`, `limits`, `byUser` | `TeamAlignment` |
 
 ```csharp
-_repoPath = _f.CreateSignal(string.Empty);
-_minScore = _f.CreateSignal(0);
+_minScore = _f.CreateSignal(nameof(_minScore), 0);
 
-_hotspots = _f.CreateMemoizR(async () =>
+_hotspots = _f.CreateMemoizR(nameof(_hotspots), async () =>
 {
-    var engine   = await _engine.Get();
-    var minScore = await _minScore.Get();      // dependency tracked automatically
-    var metric   = await _metric.Get();
-    return await Task.Run(() => engine.Hotspots(new HotspotCriteria { MinScore = minScore, Metric = metric }));
+    var e = await _engine.Get();
+    var limits = await _limits.Get();          // dependencies are tracked automatically
+    var criteria = new HotspotCriteria { MinScore = await _minScore.Get(), Metric = await _metric.Get() };
+    return await RunAsync(() => e.Value!.Hotspots(criteria, limits));
 });
-
-_f.BuildReaction("hotspots").CreateReaction(_hotspots, r => Hotspots = r); // -> bindable property
 ```
 
 Because MemoizR tracks dependencies per memo, moving the **min-score slider**
 recomputes *only* the hotspots — coupling and team alignment are untouched.
-On the WPF UI thread the factory is wired with
-`AddSynchronizationContext(SynchronizationContext.Current)`, so reactions marshal
-back onto the dispatcher before they touch bound properties.
+
+After every input change, `UpdateAsync` asks the memos one after the other and puts the
+results into the bound properties. It does so instead of MemoizR's reactions because
+MemoizR 0.1.4 can miss an input change when memos are evaluated in parallel.
 
 ## Running it
 
@@ -156,10 +153,9 @@ cd dotnet
 ./build.sh        # builds the cross-platform projects and runs the tests
 ```
 
-The WPF project builds on Windows (`dotnet build src/Detective.Wpf`), or on other
-platforms with the **official** .NET SDK and `EnableWindowsTargeting=true`. Note
-that the Ubuntu-packaged `dotnet-sdk` does not include the Windows Desktop SDK
-targets, so the WPF project cannot be compiled there.
+The WPF project runs on Windows only, but `dotnet build src/Detective.Wpf` also
+compiles it on other platforms. The exception is Ubuntu's `dotnet-sdk-8.0` package,
+which lacks the Windows Desktop targets; its `dotnet-sdk-10.0` has them.
 
 ## Credits
 

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    WPF front end. This project targets net8.0-windows and therefore only builds
+    WPF front end. This project targets net8.0-windows and therefore only runs
     on Windows. The analysis engine (Detective.Core) and the MemoizR-based
     reactive store (Detective.ViewModels) are plain net8.0 and build/run/test on
     any platform; this project is the thin XAML shell on top of them.

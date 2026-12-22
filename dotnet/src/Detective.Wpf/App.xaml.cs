@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Threading;
 using System.Windows;
 using Detective.ViewModels;
 
@@ -12,10 +11,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        // On the UI thread SynchronizationContext.Current is a
-        // DispatcherSynchronizationContext, so MemoizR reactions are marshaled
-        // back onto the dispatcher before they touch bindable properties.
-        var viewModel = new DetectiveViewModel(SynchronizationContext.Current)
+        var viewModel = new DetectiveViewModel
         {
             RepoPathInput = e.Args.Length > 0 ? e.Args[0] : Directory.GetCurrentDirectory(),
         };
