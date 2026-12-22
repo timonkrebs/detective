@@ -28,7 +28,8 @@ or with a single one in the root folder, they are the top-level folders. A file
 belongs to the module in the closest folder above it; the module `.` holds what is
 in no other one.
 
-**Coupling** follows the project files: a project sees only the projects it
+**Coupling** follows the project files and what they import from the repository, such
+as shared projects or `Directory.Build.props`: a project sees only the projects it
 references, and files it does not compile, for example because of
 `<Compile Remove="…" />`, do not count. Code under `#if` counts when any of the
 project's target frameworks or build configurations compiles it. **Complexity** and

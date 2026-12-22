@@ -165,14 +165,19 @@ public class DependencyAnalyzerTests
         Assert.Empty(deps["App/Main.cs"]);
     }
 
-    [Fact]
-    public void Linked_files_are_compiled_into_every_project_that_includes_them()
+    [Theory]
+    [InlineData("""<ItemGroup><Compile Include="..\Shared\*.cs" /></ItemGroup>""")]
+    [InlineData("""<Import Project="..\Shared\Shared.projitems" Label="Shared" />""")]
+    [InlineData("""<Import Project="$(RepoRoot)Shared\Shared.projitems" Condition="'$(X)' == ''" />""")]
+    public void Linked_files_are_compiled_into_every_project_that_includes_them(string include)
     {
+        var project = $"""<Project Sdk="Microsoft.NET.Sdk">{include}</Project>""";
         var deps = Analyze(
+            ("Shared/Shared.projitems", """<Project><ItemGroup><Compile Include="$(MSBuildThisFileDirectory)Guard.cs" /></ItemGroup></Project>"""),
             ("Shared/Guard.cs", "class Guard { Settings settings; }"),
-            ("A/A.csproj", """<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Include="..\Shared\*.cs" /></ItemGroup></Project>"""),
+            ("A/A.csproj", project),
             ("A/Settings.cs", "class Settings { Guard guard; }"),
-            ("B/B.csproj", """<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Include="..\Shared\*.cs" /></ItemGroup></Project>"""),
+            ("B/B.csproj", project),
             ("B/Settings.cs", "class Settings { Guard guard; }"),
             ("C/C.csproj", PlainProject),
             ("C/Settings.cs", "public class Settings { }"));
@@ -180,6 +185,48 @@ public class DependencyAnalyzerTests
         Assert.Equal(new[] { "Shared/Guard.cs" }, deps["A/Settings.cs"]);
         Assert.Equal(new[] { "Shared/Guard.cs" }, deps["B/Settings.cs"]);
         Assert.Equal(new[] { "A/Settings.cs", "B/Settings.cs" }, deps["Shared/Guard.cs"]);
+    }
+
+    [Fact]
+    public void Imported_files_count_as_part_of_the_project()
+    {
+        var deps = Analyze(
+            ("build/Common.targets", """
+                <Project>
+                  <Import Project="Common.targets" />
+                  <PropertyGroup><DefineConstants>$(DefineConstants);FEATURE</DefineConstants></PropertyGroup>
+                  <ItemGroup><Compile Remove="Old\**" /></ItemGroup>
+                </Project>
+                """),
+            ("A/A.csproj", """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <Import Project="..\build\Common.targets" Condition="Exists('..\build\Common.targets')" />
+                </Project>
+                """),
+            ("A/Main.cs", "class Main {\n#if FEATURE\nFeature feature;\n#endif\n}"),
+            ("A/Feature.cs", "class Feature { }"),
+            ("A/Old/Feature.cs", "class Feature { }"));
+
+        Assert.Equal(new[] { "A/Feature.cs" }, deps["A/Main.cs"]);
+        Assert.Equal(2, deps.Count);
+    }
+
+    [Theory]
+    [InlineData("Other.props", false)]
+    [InlineData(@"..\Directory.Build.props", true)]
+    [InlineData("$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))", true)]
+    [InlineData("$([MSBuild]::GetPathOfFileAbove($(MSBuildThisFile), $(MSBuildThisFileDirectory)..))", true)]
+    [InlineData(@"$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildThisFileDirectory).., Directory.Build.props))\Directory.Build.props", true)]
+    public void Only_the_closest_build_props_count_unless_they_import_others(string import, bool readsOther)
+    {
+        var deps = Analyze(
+            ("Directory.Build.props", """<Project><ItemGroup><Using Include="Common" /></ItemGroup></Project>"""),
+            ("src/Directory.Build.props", $"""<Project><Import Project="{import}" /></Project>"""),
+            ("src/A/A.csproj", PlainProject),
+            ("src/A/Main.cs", "class Main { Log log; }"),
+            ("src/A/Log.cs", "namespace Common; class Log { }"));
+
+        Assert.Equal(readsOther ? new[] { "src/A/Log.cs" } : Array.Empty<string>(), deps["src/A/Main.cs"]);
     }
 
     [Fact]

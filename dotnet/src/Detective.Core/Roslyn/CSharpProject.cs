@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Detective.Core.Infrastructure;
@@ -11,9 +12,9 @@ namespace Detective.Core.Roslyn;
 /// projects its code can see, which files it compiles, with which preprocessor
 /// symbols, and which namespaces it imports globally.
 ///
-/// <para>Project files are read as plain XML, so neither an SDK nor a restore is
-/// needed. MSBuild conditions are not evaluated: what is added under a condition
-/// counts, and what is only removed under one stays.</para>
+/// <para>Project files and what they import from the repository are read as plain XML,
+/// so neither an SDK nor a restore is needed. MSBuild conditions are not evaluated: what
+/// is added under a condition counts, and what is only removed under one stays.</para>
 /// </summary>
 internal sealed class CSharpProject
 {
@@ -74,8 +75,9 @@ internal sealed class CSharpProject
     public static List<CSharpProject> ReadAll(string repoPath)
     {
         var paths = SourceFiles.Find(repoPath, ".csproj");
+        var imports = SourceFiles.Find(repoPath, ".props", ".targets", ".projitems", ".proj");
         var byFolder = paths.Select(FolderOf).Distinct().ToDictionary(folder => folder, folder => new CSharpProject(folder));
-        foreach (var path in paths) byFolder[FolderOf(path)].Read(repoPath, path, paths, byFolder);
+        foreach (var path in paths) byFolder[FolderOf(path)].Read(repoPath, path, paths, imports, byFolder);
 
         // What Directory.Build.targets adds to all test projects, for example, would be circular in the tested ones.
         foreach (var project in byFolder.Values)
@@ -96,7 +98,7 @@ internal sealed class CSharpProject
         return reached;
     }
 
-    private void Read(string repoPath, string path, List<string> allPaths, Dictionary<string, CSharpProject> byFolder)
+    private void Read(string repoPath, string path, List<string> allPaths, List<string> imports, Dictionary<string, CSharpProject> byFolder)
     {
         var usesSdk = false;
         var defaultItems = true;
@@ -106,9 +108,11 @@ internal sealed class CSharpProject
         var compileItems = new List<(bool Included, GlobMatcher Files)>();
 
         // In the order MSBuild reads them: later files win.
-        foreach (var (file, xml) in FilesToEvaluate(repoPath, path))
+        var files = new[] { ClosestAbove(path, "Directory.Build.props", imports), path, ClosestAbove(path, "Directory.Build.targets", imports) };
+        var loaded = new HashSet<string>();
+        foreach (var file in files.OfType<string>())
         {
-            foreach (var element in xml.Descendants())
+            foreach (var element in Load(repoPath, file, imports, loaded).DescendantsAndSelf())
             {
                 var include = element.Attribute("Include")?.Value ?? string.Empty;
                 switch (element.Name.LocalName)
@@ -132,14 +136,15 @@ internal sealed class CSharpProject
 
                     // Without the output assembly the reference only orders the build.
                     case "ProjectReference" when !IsFalse(element, "ReferenceOutputAssembly"):
-                        (IsConditional(element) ? _conditionalReferences : References).UnionWith(Items(include, file)
+                        (IsConditional(element) ? _conditionalReferences : References).UnionWith(Items(include)
                             .SelectMany(item => Resolve(item, allPaths))
                             .Select(reference => byFolder[FolderOf(reference)])
                             .Where(reference => reference != this));
                         break;
 
                     case "Compile":
-                        AddCompileItems(compileItems, element, file);
+                        // Directory.Build.props comes before the files in the folder are added: it cannot remove them.
+                        AddCompileItems(compileItems, element, canRemove: file != files[0]);
                         break;
 
                     // The last one belongs to old project files: their frameworks define no symbols.
@@ -200,38 +205,70 @@ internal sealed class CSharpProject
             _values.SelectMany(value => new[] { value.Concat(_optional), value });
     }
 
-    private void AddCompileItems(List<(bool Included, GlobMatcher Files)> items, XElement element, string file)
+    private void AddCompileItems(List<(bool Included, GlobMatcher Files)> items, XElement element, bool canRemove)
     {
         var included = Known("Include");
         if (included.Count > 0) Add(true, included.Concat(Known("Exclude").Select(item => "!" + item)));
 
-        // Directory.Build.props comes before the files in the folder are added: it cannot remove them.
-        var removed = IsConditional(element) || file.EndsWith(".props") ? new() : Known("Remove");
+        var removed = canRemove && !IsConditional(element) ? Known("Remove") : new();
         if (removed.Count > 0) Add(false, removed);
 
         void Add(bool included, IEnumerable<string> patterns) => items.Add((included, new GlobMatcher(patterns, ignoreCase: true)));
 
-        List<string> Known(string attribute) => Items(element.Attribute(attribute)?.Value ?? string.Empty, file)
+        List<string> Known(string attribute) => Items(element.Attribute(attribute)?.Value ?? string.Empty)
             .Where(item => !item.Contains("$(")).ToList();
     }
 
-    private static IEnumerable<(string File, XDocument Xml)> FilesToEvaluate(string repoPath, string project)
+    /// <summary>
+    /// The root element of a project file, or nothing if it cannot be read. Every <c>Import</c> element
+    /// contains the file it imports, so that its condition applies to that as well.
+    /// </summary>
+    private XElement[] Load(string repoPath, string file, List<string> imports, HashSet<string> loaded)
     {
-        // From the repository root down to the project.
-        var folders = new List<string> { FolderOf(project) };
-        while (folders[0].Length > 0) folders.Insert(0, FolderOf(folders[0]));
+        // MSBuild also ignores a file that is imported a second time.
+        if (!loaded.Add(file)) return Array.Empty<XElement>();
 
-        var files = folders.Select(folder => Combine(folder, "Directory.Build.props"))
-            .Append(project)
-            .Concat(folders.Select(folder => Combine(folder, "Directory.Build.targets")));
+        XElement root;
+        try { root = XElement.Load(Path.Combine(repoPath, file)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or XmlException) { return Array.Empty<XElement>(); }
 
-        foreach (var file in files.Where(file => File.Exists(Path.Combine(repoPath, file))))
+        foreach (var attribute in root.Descendants().Attributes())
+            attribute.Value = attribute.Value
+                .Replace("$(MSBuildThisFileDirectory)", "/" + Combine(FolderOf(file), string.Empty))
+                .Replace("$(MSBuildThisFile)", file[(file.LastIndexOf('/') + 1)..])
+                .Replace("$(MSBuildProjectDirectory)", "/" + Folder);
+
+        foreach (var import in root.Descendants().Where(e => e.Name.LocalName == "Import").ToList())
         {
-            XDocument xml;
-            try { xml = XDocument.Load(Path.Combine(repoPath, file)); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or XmlException) { continue; }
-            yield return (file, xml);
+            import.Add(Imported(import.Attribute("Project")?.Value ?? string.Empty, file, imports)
+                .SelectMany(imported => Load(repoPath, imported, imports, loaded)));
+            if (import.HasElements && Regex.IsMatch(import.Attribute("Condition")?.Value ?? string.Empty, @"^\s*exists\s*\((?!.*\b(and|or)\b)", RegexOptions.IgnoreCase))
+                import.SetAttributeValue("Condition", null);
         }
+        return new[] { root };
+    }
+
+    /// <summary>The files an <c>Import</c> element names. Those of an SDK or a package are not in the repository.</summary>
+    private static IEnumerable<string> Imported(string path, string file, List<string> imports)
+    {
+        path = PathUtils.ToPosix(path);
+        if (path.StartsWith("$(MSBuild")) return Array.Empty<string>();
+        if (!path.Contains("$(")) return Resolve(Normalize(path.StartsWith('/') ? path : Combine(FolderOf(file), path)), imports);
+
+        // Mostly $([MSBuild]::GetPathOfFileAbove('Directory.Build.props', ...)) or a path that starts with $(RepoRoot).
+        var name = Regex.Match(path, @"[\w.-]+\.(props|targets|projitems|proj)", RegexOptions.RightToLeft).Value;
+        return ClosestAbove(FolderOf(file), name, imports) is { } above ? new[] { above } : Resolve("$(Folder)/" + name, imports);
+    }
+
+    /// <summary>The file with this name in the closest folder above the path, up to the repository root.</summary>
+    private static string? ClosestAbove(string path, string name, List<string> files)
+    {
+        while (path.Length > 0)
+        {
+            path = FolderOf(path);
+            if (Resolve(Combine(path, name), files).FirstOrDefault() is { } file) return file;
+        }
+        return null;
     }
 
     private void AddGlobalUsing(XElement element, string include)
@@ -245,17 +282,9 @@ internal sealed class CSharpProject
     }
 
     /// <summary>The paths of an <c>Include</c> list, relative to the repository root.</summary>
-    private IEnumerable<string> Items(string include, string file)
-    {
-        foreach (var raw in Split(include))
-        {
-            // Relative paths start at the project, even in an imported file.
-            var item = PathUtils.ToPosix(raw)
-                .Replace("$(MSBuildThisFileDirectory)", "/" + Combine(FolderOf(file), string.Empty))
-                .Replace("$(MSBuildProjectDirectory)", "/" + Folder);
-            yield return Normalize(item.StartsWith('/') ? item : Combine(Folder, item));
-        }
-    }
+    private IEnumerable<string> Items(string include) => Split(include).Select(PathUtils.ToPosix)
+        // Relative paths start at the project, even in an imported file.
+        .Select(item => Normalize(item.StartsWith('/') ? item : Combine(Folder, item)));
 
     private static IEnumerable<string> Resolve(string item, List<string> allPaths)
     {

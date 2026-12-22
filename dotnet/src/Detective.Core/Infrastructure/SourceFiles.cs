@@ -17,13 +17,13 @@ public static class SourceFiles
         AttributesToSkip = FileAttributes.ReparsePoint, // links could form cycles
     };
 
-    /// <summary>Repo-relative, forward-slash paths of all files with this extension, sorted.</summary>
-    public static List<string> Find(string repoPath, string extension)
+    /// <summary>Repo-relative, forward-slash paths of all files with one of these extensions, sorted.</summary>
+    public static List<string> Find(string repoPath, params string[] extensions)
     {
         var files = new FileSystemEnumerable<string>(repoPath, (ref FileSystemEntry e) => e.ToFullPath(), Walk)
         {
             ShouldIncludePredicate = (ref FileSystemEntry e) =>
-                !e.IsDirectory && e.FileName.EndsWith(extension, StringComparison.OrdinalIgnoreCase),
+                !e.IsDirectory && extensions.Contains(Path.GetExtension(e.FileName).ToString(), StringComparer.OrdinalIgnoreCase),
             ShouldRecursePredicate = (ref FileSystemEntry e) => !IsIgnored(e.FileName),
         };
         return files
