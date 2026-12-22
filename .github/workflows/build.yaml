@@ -45,7 +45,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      # Builds and tests the cross-platform projects (Core, ViewModels, Api, Cli,
-      # Tests). The WPF shell targets net10.0-windows and is built on Windows.
+      # Builds all projects and runs the tests. The WPF app is only compiled,
+      # because it needs Windows to run.
       - name: Build and test (.NET)
         run: bash dotnet/build.sh

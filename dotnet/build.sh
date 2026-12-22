@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds and tests the cross-platform projects (everything except the WPF shell,
-# which targets net10.0-windows and runs on Windows only). Safe to run on Linux/CI.
+# Builds all projects and runs the tests, on any platform and in CI. That includes
+# the WPF app: it runs on Windows only, but compiles everywhere.
 set -euo pipefail
 cd "$(dirname "$0")"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
@@ -10,6 +10,7 @@ projects=(
   src/Detective.ViewModels
   src/Detective.Api
   src/Detective.Cli
+  src/Detective.Wpf
   test/Detective.Tests
 )
 
@@ -22,5 +23,4 @@ echo "==> running tests"
 dotnet test test/Detective.Tests -c Release --nologo
 
 echo
-echo "Cross-platform build OK."
-echo "Note: src/Detective.Wpf targets net10.0-windows and is not part of this build."
+echo "Build OK."

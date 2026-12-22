@@ -172,11 +172,11 @@ the SPA (`UseStaticFiles` + `MapFallbackToFile`).
 
 ```bash
 cd dotnet
-./build.sh        # builds the cross-platform projects and runs the tests
+./build.sh        # builds all projects and runs the tests
 ```
 
-The WPF project runs on Windows only, but `dotnet build src/Detective.Wpf` also
-compiles it on other platforms.
+This works on any platform. The WPF app is compiled as well, although it runs on
+Windows only.
 
 ## Credits
 
