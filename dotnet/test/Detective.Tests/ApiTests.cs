@@ -41,6 +41,29 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
     }
 
     [Fact]
+    public async Task Requests_leave_nothing_behind_outside_of_git()
+    {
+        var folder = Directory.CreateTempSubdirectory("det-test-");
+        try
+        {
+            foreach (var route in new[] { "config", "status", "cache/log", "cache/log/update", "modules", "folders", "coupling",
+                         "change-coupling", "team-alignment", "hotspots", "hotspots/aggregated", "code" })
+            {
+                foreach (var path in new[] { folder.FullName, Path.Combine(folder.FullName, "missing") })
+                {
+                    var response = await _client.GetAsync(Url(route, path));
+                    Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+                    Assert.Equal($"'{path}' is not a git repository.", await MessageOf(response));
+                }
+            }
+            await _client.PostAsJsonAsync(Url("config", folder.FullName), new { scopes = new[] { "A" } });
+
+            Assert.Empty(folder.GetFileSystemInfos());
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task What_is_not_ported_says_so()
     {
         var xRay = await _client.GetAsync("/api/x-ray?file=A/One.cs");

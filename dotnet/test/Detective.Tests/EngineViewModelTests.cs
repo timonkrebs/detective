@@ -47,7 +47,6 @@ public class EngineViewModelTests
         using var repo = BuildSampleRepo();
         var engine = new DetectiveEngine(new AnalysisOptions { Path = repo.Path });
 
-        Assert.True(engine.IsRepo());
         Assert.Equal(new[] { "ProjA", "ProjB" }, engine.Config.Scopes.ToArray());
 
         // Static coupling: ProjA depends on ProjB (Service uses Helper).

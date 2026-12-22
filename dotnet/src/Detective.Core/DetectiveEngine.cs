@@ -21,7 +21,8 @@ public sealed class DetectiveEngine
     public DetectiveEngine(AnalysisOptions options)
     {
         _options = options;
-        RepoPath = GitLogProvider.FindRoot(options.ResolvedPath);
+        RepoPath = GitLogProvider.FindRoot(options.ResolvedPath)
+                   ?? throw new InvalidOperationException($"'{options.ResolvedPath}' is not a git repository.");
         _git = new GitLogProvider(RepoPath);
     }
 
@@ -32,8 +33,6 @@ public sealed class DetectiveEngine
     public Config Config => ConfigService.LoadOrCreate(RepoPath, ConfigPath);
     public void SaveConfig(Config config) => ConfigService.Save(config, ConfigPath);
     private string ConfigPath => Path.Combine(RepoPath, _options.ConfigPath);
-
-    public bool IsRepo() => _git.IsRepo();
 
     public string GetLog(bool forceRefresh = false) => _git.GetLog(forceRefresh);
     public void FillCache() => _git.FillCache();

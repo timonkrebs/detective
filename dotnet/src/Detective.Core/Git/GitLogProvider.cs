@@ -33,20 +33,13 @@ public sealed class GitLogProvider
         _cachePath = Path.Combine(repoPath, CacheFile);
     }
 
-    /// <summary>The root of the repository the folder belongs to, or the folder itself outside of git.</summary>
-    public static string FindRoot(string folder)
+    /// <summary>The root of the repository the folder belongs to, or null outside of git.</summary>
+    public static string? FindRoot(string folder)
     {
         for (var current = new DirectoryInfo(folder); current is { Exists: true }; current = current.Parent)
             if (Path.Exists(Path.Combine(current.FullName, ".git"))) // a file in worktrees and submodules
                 return current.FullName;
-        return folder;
-    }
-
-    public bool IsRepo()
-    {
-        if (!Directory.Exists(_repoPath)) return false;
-        var (code, _, _) = ProcessRunner.Run("git", new[] { "rev-parse", "--is-inside-work-tree" }, _repoPath);
-        return code == 0;
+        return null;
     }
 
     public string CommitCount() => Git("rev-list", "--count", "HEAD").Trim();

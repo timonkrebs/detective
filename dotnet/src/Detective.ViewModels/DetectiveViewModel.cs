@@ -116,8 +116,7 @@ public sealed class DetectiveViewModel : ObservableObject
     private static DetectiveEngine Open(string? path)
     {
         if (string.IsNullOrEmpty(path)) throw new InvalidOperationException(NoPath);
-        var engine = new DetectiveEngine(new AnalysisOptions { Path = path });
-        return engine.IsRepo() ? engine : throw new InvalidOperationException($"'{path}' is not a git repository.");
+        return new DetectiveEngine(new AnalysisOptions { Path = path });
     }
 
     // ---- Bindable inputs ---------------------------------------------------

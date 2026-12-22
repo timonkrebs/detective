@@ -17,6 +17,7 @@ var app = builder.Build();
 
 // The repo this API analyzes. Defaults to the one around the CWD (like the original
 // Node backend); override per-request with ?path= or globally with DETECTIVE_REPO.
+// The engine refuses folders outside of git, so a request cannot create files just anywhere.
 var defaultRepo = Environment.GetEnvironmentVariable("DETECTIVE_REPO") ?? Directory.GetCurrentDirectory();
 var engines = new ConcurrentDictionary<string, DetectiveEngine>();
 DetectiveEngine EngineFor(HttpRequest req)

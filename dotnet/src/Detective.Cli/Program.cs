@@ -15,11 +15,11 @@ var options = new AnalysisOptions
     DemoMode = parsed.Demo,
 };
 
-var engine = new DetectiveEngine(options);
-
-if (!engine.IsRepo())
+DetectiveEngine engine;
+try { engine = new DetectiveEngine(options); }
+catch (InvalidOperationException e)
 {
-    Console.Error.WriteLine($"error: '{engine.RepoPath}' is not a git repository.");
+    Console.Error.WriteLine($"error: {e.Message}");
     return 1;
 }
 

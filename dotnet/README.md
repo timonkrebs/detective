@@ -143,7 +143,8 @@ Endpoints: `/api/coupling`, `/api/change-coupling`, `/api/hotspots(+/aggregated)
 `/api/team-alignment`, `/api/modules`, `/api/folders`, `/api/config` (GET/POST),
 `/api/status`, `/api/cache/log(+/update)`, `/api/code`. Query params match the
 original backend (`limitCommits`, `limitMonths`, `minScore`, `metric`, `module`,
-`byUser`); the repo can be overridden per request with `?path=`.
+`byUser`); the repo can be overridden per request with the path of another git repository
+in `?path=`.
 
 The result DTOs serialize to the same camelCase shapes as the Angular models
 (`CouplingResult`, `HotspotResult`, `TeamAlignmentResult`, …). A changed config applies
