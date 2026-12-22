@@ -59,6 +59,20 @@ public class AnalyzerTests
         Assert.Equal(1, m.MethodCount);
     }
 
+    [Theory]
+    [InlineData(0, "return;")]
+    [InlineData(1, "if (a) return;")]
+    [InlineData(2, "if (a) if (b) return;")]
+    [InlineData(2, "if (a) { { if (b) { return; } } }")]
+    [InlineData(1, "if (a) return; else if (b) return; else return;")]
+    [InlineData(2, "if (a) return; else { if (b) return; }")]
+    [InlineData(2, "while (a) switch (n) { case 1: return; }")]
+    [InlineData(2, "try { } catch { foreach (var (x, y) in pairs) M(); }")]
+    [InlineData(2, "using (x) using (y) lock (z) M();")]
+    [InlineData(3, "for (;;) do { void Local() { if (a) M(); } } while (b);")]
+    public void Nesting_depth_counts_control_statements(int expected, string statements) =>
+        Assert.Equal(expected, CSharpComplexityAnalyzer.FileMetrics($"class C {{ void M() {{ {statements} }} }}", "C.cs").MaxNestingDepth);
+
     [Fact]
     public void Glob_matcher_includes_positive_and_excludes_negative()
     {

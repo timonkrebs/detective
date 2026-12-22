@@ -87,23 +87,19 @@ public static class CSharpComplexityAnalyzer
         return lines;
     }
 
-    private static int MaxNestingDepth(SyntaxNode root)
+    /// <summary>How many control statements enclose the innermost one, with or without braces.</summary>
+    private static int MaxNestingDepth(SyntaxNode root) => root.DescendantNodes()
+        .Where(AddsLevel)
+        .Select(statement => statement.AncestorsAndSelf().Count(AddsLevel))
+        .DefaultIfEmpty()
+        .Max();
+
+    private static bool AddsLevel(SyntaxNode node) => node switch
     {
-        var max = 0;
-        void Walk(SyntaxNode node, int depth)
-        {
-            if (depth > max) max = depth;
-            foreach (var child in node.ChildNodes())
-            {
-                var isNesting = child is BlockSyntax
-                    && child.Parent is IfStatementSyntax or ElseClauseSyntax or ForStatementSyntax
-                        or ForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax
-                        or SwitchStatementSyntax or TryStatementSyntax or CatchClauseSyntax
-                        or UsingStatementSyntax or LockStatementSyntax;
-                Walk(child, isNesting ? depth + 1 : depth);
-            }
-        }
-        Walk(root, 0);
-        return max;
-    }
+        // "else if" and "using" directly below another "using" continue on the same level.
+        IfStatementSyntax { Parent: ElseClauseSyntax } or UsingStatementSyntax { Parent: UsingStatementSyntax } => false,
+        IfStatementSyntax or SwitchStatementSyntax or ForStatementSyntax or CommonForEachStatementSyntax
+            or WhileStatementSyntax or DoStatementSyntax or TryStatementSyntax or UsingStatementSyntax or LockStatementSyntax => true,
+        _ => false,
+    };
 }
