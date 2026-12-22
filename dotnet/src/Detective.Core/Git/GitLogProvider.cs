@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Detective.Core.Infrastructure;
 
 namespace Detective.Core.Git;
 
@@ -90,18 +91,7 @@ public sealed class GitLogProvider
 
     private void WriteCache(string key, string log)
     {
-        // Replaced in one step, so that no other process ever reads a half-written log.
-        var temp = $"{_cachePath}.{Environment.ProcessId}.tmp";
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_cachePath)!);
-            try
-            {
-                File.WriteAllText(temp, key + "\n" + log);
-                File.Move(temp, _cachePath, overwrite: true);
-            }
-            finally { File.Delete(temp); }
-        }
+        try { AtomicFile.Write(_cachePath, key + "\n" + log); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // The cache only saves time. Windows, for one, refuses to replace a file another process has open.

@@ -27,7 +27,14 @@ public static class ConfigService
     {
         lock (FileAccess)
         {
-            if (!File.Exists(configPath)) Save(CreateDefault(repoPath), configPath);
+            if (!File.Exists(configPath))
+            {
+                try { Save(CreateDefault(repoPath), configPath); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException && File.Exists(configPath))
+                {
+                    // Another process created it at the same time.
+                }
+            }
 
             var config = Read(configPath);
             config.Scopes.Sort(StringComparer.Ordinal);
@@ -37,11 +44,7 @@ public static class ConfigService
 
     public static void Save(Config config, string configPath)
     {
-        lock (FileAccess)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(configPath)!);
-            File.WriteAllText(configPath, JsonSerializer.Serialize(config, JsonOptions));
-        }
+        lock (FileAccess) AtomicFile.Write(configPath, JsonSerializer.Serialize(config, JsonOptions));
     }
 
     private static Config Read(string configPath)

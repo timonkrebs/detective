@@ -1,5 +1,6 @@
 using Detective.Core;
 using Detective.Core.Git;
+using Detective.Core.Infrastructure;
 using Detective.Core.Model;
 
 namespace Detective.Tests;
@@ -45,6 +46,28 @@ public class ConfigAndCacheTests
 
         repo.Write(DotnetConfig, """{ "scopes": ["A", "B"], "filter": { "files": ["A/**"] } }""");
         Assert.Equal(new[] { 1, 0 }, engine.ModuleInfo().FileCount);
+    }
+
+    /// <summary>For example the API and the WPF app, started for the first time in a repository.</summary>
+    [Fact]
+    public void Another_process_never_sees_a_half_written_config()
+    {
+        if (OperatingSystem.IsWindows()) return; // does not let a file be replaced while it is being read
+
+        using var repo = TempGitRepo.WithTwoProjects();
+        var path = Path.Combine(repo.Path, DotnetConfig);
+        var config = new Config { Scopes = Enumerable.Range(0, 5000).Select(i => $"src/Module{i}").ToList() };
+        ConfigService.Save(config, path);
+        using var stop = new CancellationTokenSource();
+        var writer = Task.Run(() => { while (!stop.IsCancellationRequested) ConfigService.Save(config, path); });
+
+        // Reads the file itself, because the lock in ConfigService only holds within this process.
+        for (var i = 0; i < 300; i++)
+            Assert.EndsWith("}", File.ReadAllText(path));
+
+        stop.Cancel();
+        writer.Wait();
+        Assert.Equal(new[] { "config.json" }, Directory.GetFiles(Path.GetDirectoryName(path)!).Select(Path.GetFileName));
     }
 
     [Fact]
