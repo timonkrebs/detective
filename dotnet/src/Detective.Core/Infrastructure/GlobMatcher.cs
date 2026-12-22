@@ -6,8 +6,8 @@ namespace Detective.Core.Infrastructure;
 /// <summary>
 /// Minimal glob matcher covering the subset used by Detective's file filters
 /// (the same role <c>micromatch</c> plays in the TypeScript version): <c>*</c>,
-/// <c>**</c>, <c>?</c> and leading <c>!</c> negation. A path is included when it
-/// matches at least one positive pattern (or there are none) and matches no
+/// <c>**</c>, <c>?</c>, <c>{a,b}</c> and leading <c>!</c> negation. A path is included
+/// when it matches at least one positive pattern (or there are none) and matches no
 /// negative pattern.
 /// </summary>
 public sealed class GlobMatcher
@@ -23,7 +23,7 @@ public sealed class GlobMatcher
             if (string.IsNullOrWhiteSpace(raw)) continue;
             var negate = raw.StartsWith('!');
             var pattern = negate ? raw[1..] : raw;
-            (negate ? _negative : _positive).Add(Compile(pattern));
+            (negate ? _negative : _positive).AddRange(ExpandBraces(pattern).Select(Compile));
         }
         _hasPositive = _positive.Count > 0;
     }
@@ -34,6 +34,16 @@ public sealed class GlobMatcher
         if (_negative.Any(r => r.IsMatch(path))) return false;
         if (!_hasPositive) return true;
         return _positive.Any(r => r.IsMatch(path));
+    }
+
+    /// <summary><c>*.{cs,ts}</c> stands for <c>*.cs</c> and <c>*.ts</c>. Inner braces come first.</summary>
+    private static IEnumerable<string> ExpandBraces(string glob)
+    {
+        var braces = Regex.Match(glob, @"\{([^{}]*,[^{}]*)\}");
+        return braces.Success
+            ? braces.Groups[1].Value.Split(',').SelectMany(option =>
+                ExpandBraces(glob[..braces.Index] + option + glob[(braces.Index + braces.Length)..]))
+            : new[] { glob };
     }
 
     private static Regex Compile(string glob)

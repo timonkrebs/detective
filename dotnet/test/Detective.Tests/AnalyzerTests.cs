@@ -50,6 +50,20 @@ public class AnalyzerTests
         Assert.False(g.IsMatch("a/b/C.ts"));
     }
 
+    [Theory]
+    [InlineData("**/*.{cs,ts}", "a/B.cs a/b.ts", "a/b.css a/b.{cs,ts}")]
+    [InlineData("{src,test}/**/*.cs", "src/A.cs test/a/B.cs", "docs/A.cs")]
+    [InlineData("src/{a,b{1,2}}/*.cs", "src/a/X.cs src/b1/X.cs src/b2/X.cs", "src/b/X.cs src/b12/X.cs")]
+    [InlineData("a{,.g}.cs", "a.cs a.g.cs", "a.x.cs")]
+    [InlineData("**/{id}/*.cs", "src/{id}/A.cs", "src/id/A.cs")] // a folder of that name, nothing to choose from
+    public void Glob_matcher_supports_alternatives(string glob, string matching, string others)
+    {
+        var positive = new GlobMatcher(new[] { glob });
+        var negative = new GlobMatcher(new[] { "!" + glob });
+        Assert.All(matching.Split(' '), path => Assert.True(positive.IsMatch(path) && !negative.IsMatch(path), path));
+        Assert.All(others.Split(' '), path => Assert.True(!positive.IsMatch(path) && negative.IsMatch(path), path));
+    }
+
     [Fact]
     public void Coupling_builds_module_matrix_from_deps()
     {
