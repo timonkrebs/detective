@@ -117,27 +117,58 @@ public static class RoslynDependencyAnalyzer
 
     private static HashSet<string> UsedFiles(CSharpCompilation compilation, SyntaxTree tree)
     {
-        var files = new HashSet<string>(StringComparer.Ordinal);
         var model = compilation.GetSemanticModel(tree, ignoreAccessibility: true);
+        return tree.GetRoot().DescendantNodes(node => node is not UsingDirectiveSyntax)
+            .SelectMany(node => UsedSymbols(model, node))
+            .SelectMany(Declarations)
+            .Select(declaration => declaration.SyntaxTree.FilePath)
+            .ToHashSet(StringComparer.Ordinal);
+    }
 
-        foreach (var node in tree.GetRoot().DescendantNodes(node => node is not UsingDirectiveSyntax))
+    private static IEnumerable<ISymbol?> UsedSymbols(SemanticModel model, SyntaxNode node)
+    {
+        if (node is SimpleNameSyntax || UsesMemberWithoutName(node))
         {
-            if (node is not SimpleNameSyntax && !UsesMemberWithoutName(node)) continue;
-
-            // Without the NuGet packages an overload may stay ambiguous; its candidates still name the type.
             var info = node is SimpleNameSyntax name && IsInInitializer(name)
                 ? GetInfoInInitializer(model, name)
                 : model.GetSymbolInfo(node);
-            var symbols = info.Symbol is { } symbol ? new[] { symbol } : info.CandidateSymbols.AsEnumerable();
-            files.UnionWith(symbols.SelectMany(Declarations).Select(d => d.SyntaxTree.FilePath));
+            yield return info.Symbol;
+            // Without the NuGet packages an overload may stay ambiguous; its candidates still name the type.
+            if (info.Symbol == null)
+                foreach (var candidate in info.CandidateSymbols) yield return candidate;
         }
-        return files;
+
+        // What the compiler calls although nothing in the code stands for it.
+        if (node is CommonForEachStatementSyntax loop)
+        {
+            var info = model.GetForEachStatementInfo(loop);
+            yield return info.GetEnumeratorMethod;
+            yield return info.CurrentProperty;
+            yield return info.ElementConversion.MethodSymbol;
+        }
+        if (node is ForEachVariableStatementSyntax variables) yield return model.GetDeconstructionInfo(variables).Method;
+        if (node is AssignmentExpressionSyntax assignment) yield return model.GetDeconstructionInfo(assignment).Method;
+        if (node is AwaitExpressionSyntax wait) yield return model.GetAwaitExpressionInfo(wait).GetAwaiterMethod;
+        if (node is QueryClauseSyntax clause) yield return model.GetQueryClauseInfo(clause).OperationInfo.Symbol;
+        if (node is ExpressionSyntax value && CanBeConverted(value))
+        {
+            yield return model.GetConversion(value).MethodSymbol;
+            if (value.Parent.IsKind(SyntaxKind.CollectionInitializerExpression))
+                yield return model.GetCollectionInitializerSymbolInfo(value).Symbol;
+        }
     }
 
-    /// <summary>True for indexers, <c>new()</c> and operators, which code uses without writing their name.</summary>
+    /// <summary>True for indexers, operators, casts and the like, which code uses without writing their name.</summary>
     private static bool UsesMemberWithoutName(SyntaxNode node) => node is ElementAccessExpressionSyntax
         or ElementBindingExpressionSyntax or ImplicitElementAccessSyntax or ImplicitObjectCreationExpressionSyntax
-        or BinaryExpressionSyntax or PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax or AssignmentExpressionSyntax;
+        or BinaryExpressionSyntax or PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax or AssignmentExpressionSyntax
+        or CastExpressionSyntax or ConstructorInitializerSyntax or PositionalPatternClauseSyntax
+        or SelectOrGroupClauseSyntax or OrderingSyntax;
+
+    /// <summary>False for types and for the parts of a path like <c>a.B[0].C()</c>, which only has a value as a whole.</summary>
+    private static bool CanBeConverted(ExpressionSyntax node) => !SyntaxFacts.IsInTypeOnlyContext(node)
+        && node.Parent is not (MemberAccessExpressionSyntax or ConditionalAccessExpressionSyntax or ElementAccessExpressionSyntax
+            or InvocationExpressionSyntax or QualifiedNameSyntax or AliasQualifiedNameSyntax or NameColonSyntax or NameEqualsSyntax);
 
     private static bool IsInInitializer(SyntaxNode node) => node.FirstAncestorOrSelf<EqualsValueClauseSyntax>(
         clause => clause.Parent is PropertyDeclarationSyntax || clause.Parent?.Parent?.Parent is FieldDeclarationSyntax) != null;
@@ -180,7 +211,7 @@ public static class RoslynDependencyAnalyzer
     /// <summary>
     /// Where a used type or member is declared; nothing for locals, namespaces, built-in operators and framework code.
     /// </summary>
-    private static IEnumerable<SyntaxReference> Declarations(ISymbol symbol)
+    private static IEnumerable<SyntaxReference> Declarations(ISymbol? symbol)
     {
         if (symbol is IAliasSymbol alias) symbol = alias.Target;
         if (symbol is IMethodSymbol { ReducedFrom: { } extension }) symbol = extension;

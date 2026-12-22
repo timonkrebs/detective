@@ -66,6 +66,16 @@ public class DependencyAnalyzerTests
     [InlineData("void M(Factory f) => f.Table++;")]
     [InlineData("void M(Factory f) => f.Table += 1;")]
     [InlineData("static object field = Factory.Default[0];")]
+    [InlineData("int M(Factory f) => (int)f.Create();")]
+    [InlineData("string M(Factory f) => f.Create();")]
+    [InlineData("static string field = Factory.Default;")]
+    [InlineData("void M(Factory f) { foreach (var i in f.Create()) { } }")]
+    [InlineData("void M(Factory f) { var (a, b) = f.Create(); }")]
+    [InlineData("bool M(Factory f) => f.Create() is (1, 2);")]
+    [InlineData("async void M(Factory f) => await f.Create();")]
+    [InlineData("object M(Factory f) => from i in f.Create() where i > 0 select i;")]
+    [InlineData("object M(Factory f) => from i in f.Create() select i + 1;")]
+    [InlineData("Factory M() => new() { Table = { 1 } };")]
     public void Members_without_a_name_count(string member)
     {
         var deps = Analyze(
@@ -73,12 +83,20 @@ public class DependencyAnalyzerTests
             ("A/Caller.cs", $"class Caller {{ {member} }}"),
             ("A/Factory.cs", "class Factory { public static Table Default; public Table Table; public Table Create() => null; public void Use(Table t) { } }"),
             ("A/Table.cs", """
-                class Table
+                class Table : System.Collections.Generic.List<int>
                 {
-                    public object this[int i] { get => i; set { } }
+                    public new object this[int i] { get => i; set { } }
                     public static Table operator +(Table t, int i) => t;
                     public static Table operator -(Table t) => t;
                     public static Table operator ++(Table t) => t;
+                    public static explicit operator int(Table t) => 0;
+                    public static implicit operator string(Table t) => "";
+                    public new Enumerator GetEnumerator() => default;
+                    public new void Add(int i) { }
+                    public void Deconstruct(out int a, out int b) => a = b = 0;
+                    public System.Runtime.CompilerServices.TaskAwaiter GetAwaiter() => default;
+                    public Table Where(System.Func<int, bool> f) => this;
+                    public Table Select(System.Func<int, int> f) => this;
                 }
                 """));
 
