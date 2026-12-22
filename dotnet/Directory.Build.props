@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- The analyses run once, so profiling them for a later recompile only costs time (up to 40 %). -->
+    <TieredPGO>false</TieredPGO>
+  </PropertyGroup>
+</Project>

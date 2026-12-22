@@ -63,12 +63,10 @@ public static class ConfigService
     public static List<string> DetectScopes(string repoPath)
     {
         var scopes = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var csproj in Directory.EnumerateFiles(repoPath, "*.csproj", SearchOption.AllDirectories))
+        foreach (var csproj in SourceFiles.Find(repoPath, ".csproj"))
         {
-            var dir = PathUtils.ToPosix(Path.GetRelativePath(repoPath, Path.GetDirectoryName(csproj)!));
-            if (dir is "." or "") continue;
-            if (dir.Contains("/bin/") || dir.Contains("/obj/")) continue;
-            scopes.Add(dir);
+            var dir = PathUtils.Dirname(csproj);
+            if (dir != ".") scopes.Add(dir);
         }
 
         if (scopes.Count == 0)
@@ -76,8 +74,7 @@ public static class ConfigService
             foreach (var dir in Directory.EnumerateDirectories(repoPath))
             {
                 var name = Path.GetFileName(dir);
-                if (name.StartsWith('.') || name is "bin" or "obj" or "node_modules") continue;
-                scopes.Add(name);
+                if (!SourceFiles.IsIgnored(name)) scopes.Add(name);
             }
         }
 

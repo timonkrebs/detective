@@ -15,7 +15,7 @@ The same four analyses as the original, plus a Roslyn code x-ray:
 
 | Analysis | Question it answers | Source |
 | --- | --- | --- |
-| **Coupling** | Which modules depend on each other (statically)? | Roslyn `using`/namespace graph |
+| **Coupling** | Which modules depend on each other (statically)? | types and members used, resolved by Roslyn |
 | **Change coupling** | Which modules keep changing *together*? | `git log --numstat` |
 | **Hotspots** | Which files are complex *and* churn a lot? | git churn × Roslyn McCabe |
 | **Team alignment** | Do team boundaries match module boundaries? | `git log` authors + teams |

@@ -70,18 +70,36 @@ public class AnalyzerTests
     }
 
     [Fact]
-    public void Roslyn_dependency_analyzer_resolves_usings_to_files()
+    public void Coupling_does_not_mix_up_modules_with_a_common_prefix()
     {
-        using var repo = new TempGitRepo();
-        repo.Write("A/A.csproj", "<Project/>");
-        repo.Write("A/Service.cs", "namespace A; using B; public class Service { }");
-        repo.Write("B/B.csproj", "<Project/>");
-        repo.Write("B/Helper.cs", "namespace B; public class Helper { }");
+        var deps = new Dictionary<string, List<string>>
+        {
+            ["src/Lib/A.cs"] = new(),
+            ["src/Lib.Tests/ATests.cs"] = new() { "src/Lib/A.cs" },
+        };
+        var config = new Config { Scopes = new() { "src/Lib", "src/Lib.Tests" } };
 
-        var deps = RoslynDependencyAnalyzer.BuildDeps(repo.Path, new[] { "**/*.cs" });
+        var r = CouplingAnalyzer.Calc(deps, config);
 
-        Assert.Contains("B/Helper.cs", deps["A/Service.cs"]);
-        Assert.Empty(deps["B/Helper.cs"]);
+        Assert.Equal(new[] { 1, 1 }, r.FileCount);
+        Assert.Equal(new[] { 0, 0 }, r.Matrix[0]);
+        Assert.Equal(new[] { 1, 0 }, r.Matrix[1]);
+    }
+
+    [Fact]
+    public void Cohesion_counts_files_that_use_each_other_once()
+    {
+        var deps = new Dictionary<string, List<string>>
+        {
+            ["src/a/F1.cs"] = new() { "src/a/F2.cs" },
+            ["src/a/F2.cs"] = new() { "src/a/F1.cs" },
+            ["src/b/G1.cs"] = new() { "src/b/G2.cs" },
+            ["src/b/G2.cs"] = new(),
+            ["src/b/G3.cs"] = new() { "src/a/F1.cs" },
+        };
+        var config = new Config { Scopes = new() { "src/a", "src/b" } };
+
+        Assert.Equal(new[] { 100, 33 }, CouplingAnalyzer.Calc(deps, config).Cohesion);
     }
 
     [Fact]

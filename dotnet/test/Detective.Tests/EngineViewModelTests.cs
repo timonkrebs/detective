@@ -12,7 +12,11 @@ public class EngineViewModelTests
     private static TempGitRepo BuildSampleRepo()
     {
         var repo = new TempGitRepo();
-        repo.Write("ProjA/ProjA.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        repo.Write("ProjA/ProjA.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup><ProjectReference Include="..\ProjB\ProjB.csproj" /></ItemGroup>
+            </Project>
+            """);
         repo.Write("ProjB/ProjB.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
         repo.Write("ProjB/Helper.cs", "namespace ProjB; public class Helper { public int Bump(int i) => i + 1; }");
         repo.Write("ProjA/Service.cs", "namespace ProjA; public class Service { public int Calc(int x) => x; }");
@@ -46,7 +50,7 @@ public class EngineViewModelTests
         Assert.True(engine.IsRepo());
         Assert.Equal(new[] { "ProjA", "ProjB" }, engine.Config.Scopes.ToArray());
 
-        // Static coupling: ProjA depends on ProjB (using ProjB;).
+        // Static coupling: ProjA depends on ProjB (Service uses Helper).
         var coupling = engine.Coupling();
         Assert.Equal(1, coupling.Matrix[0][1]);
 

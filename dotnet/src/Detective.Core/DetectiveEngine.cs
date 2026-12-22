@@ -36,17 +36,8 @@ public sealed class DetectiveEngine
     public bool IsStale() => _git.IsStale();
 
     /// <summary>File count per scope — the .NET equivalent of <c>calcModuleInfo</c>.</summary>
-    public ModuleInfo ModuleInfo()
-    {
-        var deps = Deps();
-        var scopes = Config.Scopes;
-        var fileCount = new int[scopes.Count];
-        foreach (var dep in deps.Keys)
-            for (var i = 0; i < scopes.Count; i++)
-                if (dep.StartsWith(scopes[i], StringComparison.Ordinal))
-                    fileCount[i]++;
-        return new ModuleInfo { FileCount = fileCount.ToList() };
-    }
+    public ModuleInfo ModuleInfo() =>
+        new() { FileCount = CouplingAnalyzer.CalcFileCount(Deps(), Config.Scopes) };
 
     public CouplingResult Coupling() =>
         CouplingAnalyzer.Calc(Deps(), Config);
@@ -69,13 +60,9 @@ public sealed class DetectiveEngine
         var filter = new GlobMatcher(
             Config.Filter.Files is { Count: > 0 } f ? f : new List<string> { "**/*.cs" });
         var metrics = new List<CodeMetrics>();
-        foreach (var full in Directory.EnumerateFiles(RepoPath, "*.cs", SearchOption.AllDirectories))
+        foreach (var file in SourceFiles.Find(RepoPath, ".cs").Where(filter.IsMatch))
         {
-            var rel = PathUtils.ToPosix(Path.GetRelativePath(RepoPath, full));
-            if (rel.Contains("/bin/") || rel.Contains("/obj/") || rel.StartsWith("bin/") || rel.StartsWith("obj/"))
-                continue;
-            if (!filter.IsMatch(rel)) continue;
-            try { metrics.Add(CSharpComplexityAnalyzer.FileMetrics(File.ReadAllText(full), rel)); }
+            try { metrics.Add(CSharpComplexityAnalyzer.FileMetrics(File.ReadAllText(Path.Combine(RepoPath, file)), file)); }
             catch { /* skip unreadable/unparsable files */ }
         }
         metrics.Sort((a, b) => b.CyclomaticComplexity.CompareTo(a.CyclomaticComplexity));

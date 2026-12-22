@@ -23,18 +23,21 @@ public static class CouplingAnalyzer
             for (var j = 0; j < size; j++)
                 matrix[i][j] = CalcCell(files, deps, modules[i], modules[j]);
 
-        var fileCount = CalcFileCount(deps, scopes);
-        var cohesion = CalcCohesion(fileCount, matrix);
-
         return new CouplingResult
         {
             Groups = config.Groups,
             Dimensions = scopes,
-            FileCount = fileCount,
-            Cohesion = cohesion,
+            FileCount = CalcFileCount(deps, scopes),
+            Cohesion = modules.Select(module => CalcCohesion(deps, module)).ToList(),
             Matrix = matrix,
         };
     }
+
+    /// <summary>Number of analyzed files per scope.</summary>
+    public static List<int> CalcFileCount(Dictionary<string, List<string>> deps, List<string> scopes) =>
+        scopes.Select(PathUtils.NormalizeFolder)
+            .Select(module => deps.Keys.Count(file => file.StartsWith(module, StringComparison.Ordinal)))
+            .ToList();
 
     private static int CalcCell(List<string> files, Dictionary<string, List<string>> deps, string row, string col)
     {
@@ -45,27 +48,21 @@ public static class CouplingAnalyzer
         return count;
     }
 
-    private static List<int> CalcFileCount(Dictionary<string, List<string>> deps, List<string> scopes)
+    /// <summary>
+    /// Share of the module's file pairs that are connected. Pairs, not imports: C# files
+    /// often use each other mutually, which would count twice and exceed 100 %.
+    /// </summary>
+    private static int CalcCohesion(Dictionary<string, List<string>> deps, string module)
     {
-        var fileCount = new int[scopes.Count];
-        foreach (var dep in deps.Keys)
-            for (var i = 0; i < scopes.Count; i++)
-                if (dep.StartsWith(scopes[i], StringComparison.Ordinal))
-                    fileCount[i]++;
-        return fileCount.ToList();
-    }
+        var files = deps.Keys.Where(file => file.StartsWith(module, StringComparison.Ordinal)).ToList();
+        var connected = files
+            .SelectMany(file => deps[file], (file, import) => (file, import))
+            .Where(edge => edge.import.StartsWith(module, StringComparison.Ordinal))
+            .Select(edge => string.CompareOrdinal(edge.file, edge.import) < 0 ? edge : (edge.import, edge.file))
+            .Distinct()
+            .Count();
 
-    private static List<int> CalcCohesion(List<int> fileCount, int[][] matrix)
-    {
-        var cohesion = new List<int>(fileCount.Count);
-        for (var index = 0; index < fileCount.Count; index++)
-        {
-            var count = fileCount[index];
-            var edges = matrix[index][index];
-            var maxEdges = count * (count - 1) / 2.0;
-            var factor = maxEdges > 0 ? edges / maxEdges : 1;
-            cohesion.Add(PathUtils.ToPercent(factor));
-        }
-        return cohesion;
+        var maxPairs = files.Count * (files.Count - 1) / 2.0;
+        return PathUtils.ToPercent(maxPairs > 0 ? connected / maxPairs : 1);
     }
 }
