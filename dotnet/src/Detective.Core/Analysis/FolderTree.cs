@@ -7,7 +7,9 @@ public static class FolderTree
 {
     public static List<Folder> Build(IEnumerable<string> files)
     {
-        var folders = Children(files.Select(file => file.Split('/')), depth: 0);
+        var paths = files.Select(file => file.Split('/')).ToList();
+        var folders = Children(paths, depth: 0);
+        if (paths.Exists(parts => parts.Length == 1)) folders.Insert(0, new Folder { Name = ".", Path = "." });
         // Start where the tree branches: a chain of single folders offers no choice.
         while (folders is [{ Folders: [_] children }]) folders = children;
         return folders;

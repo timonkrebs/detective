@@ -1,5 +1,4 @@
 using Detective.Core.Git;
-using Detective.Core.Infrastructure;
 using Detective.Core.Model;
 
 namespace Detective.Core.Analysis;
@@ -16,7 +15,7 @@ public static class TeamAlignmentAnalyzer
     public static TeamAlignmentResult Calc(string log, Config config, Limits limits, bool byUser, bool demoMode)
     {
         var displayModules = config.Scopes.OrderBy(s => s, StringComparer.Ordinal).ToList();
-        var modules = displayModules.Select(PathUtils.NormalizeFolder).ToList();
+        var modules = new ModuleMap(displayModules);
         var teams = config.Teams;
 
         var userToTeam = InitUserToTeam(teams);
@@ -53,16 +52,10 @@ public static class TeamAlignmentAnalyzer
 
             foreach (var change in entry.Body)
             {
-                for (var i = 0; i < modules.Count; i++)
-                {
-                    if (change.Path.StartsWith(modules[i], StringComparison.Ordinal))
-                    {
-                        var changes = result.Modules[displayModules[i]].Changes;
-                        changes[key] = (changes.TryGetValue(key, out var cur) ? cur : 0)
-                                       + change.LinesAdded + change.LinesRemoved;
-                        break;
-                    }
-                }
+                var module = modules.IndexOf(change.Path);
+                if (module < 0) continue;
+                var changes = result.Modules[displayModules[module]].Changes;
+                changes[key] = changes.GetValueOrDefault(key) + change.LinesAdded + change.LinesRemoved;
             }
         }, parseOptions);
 

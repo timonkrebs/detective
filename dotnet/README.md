@@ -23,7 +23,10 @@ The same four analyses as the original, plus a Roslyn code x-ray:
 
 For a .NET repository, **modules ("scopes") are auto-detected as the directories
 that contain a `.csproj`** — the natural unit of modularity in .NET — mirroring
-how the original inferred modules from an Nx/TypeScript workspace.
+how the original inferred modules from an Nx/TypeScript workspace. Without projects,
+or with a single one in the root folder, they are the top-level folders. A file
+belongs to the module in the closest folder above it; the module `.` holds what is
+in no other one.
 
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that

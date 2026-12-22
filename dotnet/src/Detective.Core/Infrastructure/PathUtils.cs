@@ -2,9 +2,12 @@ namespace Detective.Core.Infrastructure;
 
 public static class PathUtils
 {
-    /// <summary>Ensures a trailing slash so prefix matches do not bleed across folders.</summary>
+    /// <summary>
+    /// The folder as the prefix of all paths in it. The slash at the end keeps matches from bleeding
+    /// into <c>src/Lib.Tests</c>. Empty for the root (<c>.</c>); <c>./Lib</c> is the same as <c>Lib</c>.
+    /// </summary>
     public static string NormalizeFolder(string folder) =>
-        folder.EndsWith('/') ? folder : folder + "/";
+        string.Concat(folder.Split('/').Where(part => part is not ("" or ".")).Select(part => part + "/"));
 
     /// <summary>Strips a single trailing slash for display.</summary>
     public static string ToDisplayFolder(string folder) =>

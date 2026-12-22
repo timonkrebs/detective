@@ -132,6 +132,43 @@ public class AnalyzerTests
         Assert.Equal(new[] { 1, 0 }, r.Matrix[1]);
     }
 
+    /// <summary>For example a project in the repository root, and one inside the folder of another.</summary>
+    [Fact]
+    public void Files_belong_to_the_module_of_the_closest_folder()
+    {
+        var deps = new Dictionary<string, List<string>>
+        {
+            ["Program.cs"] = new() { "Models/Item.cs", "Lib/A.cs" },
+            ["Models/Item.cs"] = new(),
+            ["Lib/A.cs"] = new(),
+            ["Lib/Tests/ATests.cs"] = new() { "Lib/A.cs" },
+        };
+        var log = "\"Dev <d@x.io>,2024-01-01T00:00:00+00:00\tinit\"\n" + string.Concat(deps.Keys.Select(file => $"1\t0\t{file}\0"));
+        var config = new Config { Scopes = new() { ".", "Lib", "Lib/Tests" } };
+
+        var coupling = CouplingAnalyzer.Calc(deps, config);
+        Assert.Equal(new[] { 2, 1, 1 }, coupling.FileCount);
+        Assert.Equal(new[] { new[] { 1, 1, 0 }, new[] { 0, 0, 0 }, new[] { 0, 1, 0 } }, coupling.Matrix);
+
+        Assert.Equal(new[] { 2, 2, 2 }, ChangeCouplingAnalyzer.Calc(log, config, Limits.None).SumOfCoupling);
+
+        var alignment = TeamAlignmentAnalyzer.Calc(log, config, Limits.None, byUser: true, demoMode: false);
+        Assert.Equal(new[] { 2, 1, 1 }, config.Scopes.Select(scope => alignment.Modules[scope].Changes.Values.Sum()));
+
+        var hotspots = new HotspotAnalyzer(Path.GetTempPath());
+        var aggregated = hotspots.AggregateHotspots(log, config, new HotspotCriteria { MinScore = -1 }, Limits.None);
+        Assert.Equal(config.Scopes, aggregated.Aggregated.Select(module => module.Module).Order());
+        Assert.Equal(new[] { "Models/Item.cs", "Program.cs" }, FilesOf("."));
+        Assert.Equal(new[] { "Lib/A.cs" }, FilesOf("Lib"));
+        Assert.Equal(new[] { "Lib/A.cs" }, FilesOf("./Lib")); // how the Angular app asks for it
+        Assert.Equal(new[] { "Models/Item.cs" }, FilesOf("Models")); // any folder, not only modules
+        Assert.Equal(4, FilesOf("").Count());
+
+        IEnumerable<string> FilesOf(string module) => hotspots
+            .FindHotspotFiles(log, config, new HotspotCriteria { MinScore = -1, Module = module }, Limits.None)
+            .Hotspots.Select(hotspot => hotspot.FileName).Order(StringComparer.Ordinal);
+    }
+
     [Fact]
     public void Cohesion_counts_files_that_use_each_other_once()
     {
@@ -157,6 +194,15 @@ public class AnalyzerTests
         Assert.Equal(("app", "src/app"), (app.Name, app.Path));
         Assert.Equal(new[] { "src/app/a", "src/app/b" }, app.Folders.Select(f => f.Path));
         Assert.Equal(new[] { "src/app/b/x" }, app.Folders[1].Folders.Select(f => f.Path));
+    }
+
+    [Fact]
+    public void Folder_tree_offers_the_root_when_it_has_files_of_its_own()
+    {
+        var folders = FolderTree.Build(new[] { "src/app/F.cs", "Program.cs" });
+
+        Assert.Equal(new[] { ".", "src" }, folders.Select(folder => folder.Path));
+        Assert.Equal(".", Assert.Single(FolderTree.Build(new[] { "Program.cs" })).Path);
     }
 
     [Fact]

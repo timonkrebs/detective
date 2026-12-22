@@ -90,25 +90,17 @@ public static class ConfigService
         catch (InvalidDataException) { return null; }
     }
 
-    /// <summary>Modules = folders containing a .csproj (fallback: top-level folders).</summary>
+    /// <summary>
+    /// Modules = folders containing a .csproj; <c>.</c> is the repository root. When there is none
+    /// below the root, the top-level folders are the modules, and <c>.</c> has the files next to them.
+    /// </summary>
     public static List<string> DetectScopes(string repoPath)
     {
-        var scopes = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var csproj in SourceFiles.Find(repoPath, ".csproj"))
-        {
-            var dir = PathUtils.Dirname(csproj);
-            if (dir != ".") scopes.Add(dir);
-        }
-
-        if (scopes.Count == 0)
-        {
-            foreach (var dir in Directory.EnumerateDirectories(repoPath))
-            {
-                var name = Path.GetFileName(dir);
-                if (!SourceFiles.IsIgnored(name)) scopes.Add(name);
-            }
-        }
-
-        return scopes.ToList();
+        var scopes = SourceFiles.Find(repoPath, ".csproj").Select(PathUtils.Dirname).ToHashSet();
+        if (scopes.All(scope => scope == "."))
+            scopes = SourceFiles.Find(repoPath, ".cs")
+                .Select(file => file.IndexOf('/') is > 0 and var end ? file[..end] : ".")
+                .ToHashSet();
+        return scopes.Order(StringComparer.Ordinal).ToList();
     }
 }

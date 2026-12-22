@@ -34,6 +34,22 @@ public class ConfigAndCacheTests
         Assert.Equal(typeScript, File.ReadAllText(Path.Combine(repo.Path, TypeScriptConfig)));
     }
 
+    [Theory]
+    [InlineData("A/A.csproj A/One.cs B/B.csproj B/Two.cs docs/Sample.cs", "A B")]
+    [InlineData("App.csproj Program.cs Lib/Lib.csproj Lib/A.cs", ". Lib")]
+    // A single project in the root, or none at all: its folders say more than the project.
+    [InlineData("App.csproj Program.cs Models/Item.cs Models/Base/Entity.cs Views/Page.cs obj/Generated.cs", ". Models Views")]
+    [InlineData("App.csproj Program.cs", ".")]
+    [InlineData("src/A.cs test/B.cs docs/readme.md", "src test")]
+    [InlineData("readme.md", "")]
+    public void Modules_are_the_projects_or_top_level_folders(string files, string modules)
+    {
+        using var repo = new TempGitRepo();
+        foreach (var file in files.Split(' ')) repo.Write(file, "");
+
+        Assert.Equal(modules, string.Join(' ', ConfigService.DetectScopes(repo.Path)));
+    }
+
     [Fact]
     public void A_changed_config_applies_to_the_next_analysis()
     {

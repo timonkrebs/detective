@@ -12,52 +12,41 @@ public static class CouplingAnalyzer
 {
     public static CouplingResult Calc(Dictionary<string, List<string>> deps, Config config)
     {
-        var files = deps.Keys.ToList();
         var scopes = config.Scopes;
-        var modules = scopes.Select(PathUtils.NormalizeFolder).ToList();
+        var modules = new ModuleMap(scopes);
+        var files = deps.Keys.ToLookup(modules.IndexOf);
 
-        var size = modules.Count;
-        var matrix = Matrix.Empty(size);
-
-        for (var i = 0; i < size; i++)
-            for (var j = 0; j < size; j++)
-                matrix[i][j] = CalcCell(files, deps, modules[i], modules[j]);
+        var matrix = Matrix.Empty(scopes.Count);
+        for (var row = 0; row < scopes.Count; row++)
+            foreach (var col in files[row].SelectMany(file => deps[file]).Select(modules.IndexOf))
+                if (col >= 0) matrix[row][col]++;
 
         return new CouplingResult
         {
             Groups = config.Groups,
             Dimensions = scopes,
             FileCount = CalcFileCount(deps, scopes),
-            Cohesion = modules.Select(module => CalcCohesion(deps, module)).ToList(),
+            Cohesion = scopes.Select((_, module) => CalcCohesion(deps, files[module].ToHashSet(StringComparer.Ordinal))).ToList(),
             Matrix = matrix,
         };
     }
 
     /// <summary>Number of analyzed files per scope.</summary>
-    public static List<int> CalcFileCount(Dictionary<string, List<string>> deps, List<string> scopes) =>
-        scopes.Select(PathUtils.NormalizeFolder)
-            .Select(module => deps.Keys.Count(file => file.StartsWith(module, StringComparison.Ordinal)))
-            .ToList();
-
-    private static int CalcCell(List<string> files, Dictionary<string, List<string>> deps, string row, string col)
+    public static List<int> CalcFileCount(Dictionary<string, List<string>> deps, List<string> scopes)
     {
-        var count = 0;
-        foreach (var file in files)
-            if (file.StartsWith(row, StringComparison.Ordinal))
-                count += deps[file].Count(imp => imp.StartsWith(col, StringComparison.Ordinal));
-        return count;
+        var files = deps.Keys.ToLookup(new ModuleMap(scopes).IndexOf);
+        return scopes.Select((_, module) => files[module].Count()).ToList();
     }
 
     /// <summary>
     /// Share of the module's file pairs that are connected. Pairs, not imports: C# files
     /// often use each other mutually, which would count twice and exceed 100 %.
     /// </summary>
-    private static int CalcCohesion(Dictionary<string, List<string>> deps, string module)
+    private static int CalcCohesion(Dictionary<string, List<string>> deps, HashSet<string> files)
     {
-        var files = deps.Keys.Where(file => file.StartsWith(module, StringComparison.Ordinal)).ToList();
         var connected = files
             .SelectMany(file => deps[file], (file, import) => (file, import))
-            .Where(edge => edge.import.StartsWith(module, StringComparison.Ordinal))
+            .Where(edge => files.Contains(edge.import))
             .Select(edge => string.CompareOrdinal(edge.file, edge.import) < 0 ? edge : (edge.import, edge.file))
             .Distinct()
             .Count();

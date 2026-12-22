@@ -1,5 +1,4 @@
 using Detective.Core.Git;
-using Detective.Core.Infrastructure;
 using Detective.Core.Model;
 
 namespace Detective.Core.Analysis;
@@ -13,11 +12,11 @@ public static class ChangeCouplingAnalyzer
     public static ChangeCouplingResult Calc(string log, Config config, Limits limits)
     {
         var displayModules = config.Scopes.OrderBy(s => s, StringComparer.Ordinal).ToList();
-        var modules = displayModules.Select(PathUtils.NormalizeFolder).ToList();
+        var modules = new ModuleMap(displayModules);
 
-        var matrix = Matrix.Empty(modules.Count);
-        var commitsPerModule = new int[modules.Count];
-        var sumOfCoupling = new int[modules.Count];
+        var matrix = Matrix.Empty(displayModules.Count);
+        var commitsPerModule = new int[displayModules.Count];
+        var sumOfCoupling = new int[displayModules.Count];
 
         var parseOptions = new ParseOptions { Limits = limits, Filter = config.Filter };
 
@@ -25,16 +24,8 @@ public static class ChangeCouplingAnalyzer
         {
             var touched = new SortedSet<int>();
             foreach (var change in entry.Body)
-            {
-                for (var i = 0; i < modules.Count; i++)
-                {
-                    if (change.Path.StartsWith(modules[i], StringComparison.Ordinal) && !touched.Contains(i))
-                    {
-                        commitsPerModule[i]++;
-                        touched.Add(i);
-                    }
-                }
-            }
+                if (modules.IndexOf(change.Path) is >= 0 and var module && touched.Add(module))
+                    commitsPerModule[module]++;
 
             UpdateSumOfCoupling(touched, sumOfCoupling);
             AddToMatrix(touched, matrix);

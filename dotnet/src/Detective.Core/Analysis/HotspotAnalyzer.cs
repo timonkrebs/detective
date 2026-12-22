@@ -52,24 +52,27 @@ public sealed class HotspotAnalyzer
         var phase1 = new HotspotCriteria { Module = criteria.Module, Metric = criteria.Metric, MinScore = 0 };
         var hotspots = FindHotspotFiles(log, config, phase1, limits).Hotspots;
 
-        var modules = config.Scopes.Select(PathUtils.NormalizeFolder).ToList();
-        var (maxScore, minScore, scores) = CollectStats(modules, hotspots);
+        var modules = new ModuleMap(config.Scopes);
+        var scores = hotspots.ToLookup(h => modules.IndexOf(h.FileName), h => h.Score);
+        var allScores = scores.Where(module => module.Key >= 0).SelectMany(module => module).ToList();
+        double maxScore = allScores.Append(0).Max();
+        var minScore = allScores.Count > 0 ? allScores.Min() : double.MaxValue;
 
         var warningBoundary = maxScore * (criteria.MinScore / 100.0);
         var hotspotBoundary = warningBoundary + (maxScore - warningBoundary) / 2;
 
         var aggregated = new List<AggregatedHotspot>();
-        foreach (var module in modules)
+        for (var i = 0; i < config.Scopes.Count; i++)
         {
             int countWarning = 0, countHotspot = 0, countOk = 0;
-            foreach (var s in scores[module])
+            foreach (var s in scores[i])
             {
                 if (s >= hotspotBoundary) countHotspot++;
                 else if (s >= warningBoundary) countWarning++;
                 else countOk++;
             }
 
-            var display = PathUtils.ToDisplayFolder(module);
+            var display = PathUtils.ToDisplayFolder(config.Scopes[i]);
             aggregated.Add(new AggregatedHotspot
             {
                 Parent = PathUtils.Dirname(display),
@@ -95,40 +98,17 @@ public sealed class HotspotAnalyzer
         };
     }
 
-    private static (double maxScore, double minScore, Dictionary<string, List<int>> scores) CollectStats(
-        List<string> modules, List<FlatHotspot> hotspots)
-    {
-        var minScore = double.MaxValue;
-        double maxScore = 0;
-        var scores = new Dictionary<string, List<int>>();
-        foreach (var module in modules)
-        {
-            var moduleScores = new List<int>();
-            foreach (var h in hotspots)
-            {
-                if (h.FileName.StartsWith(module, StringComparison.Ordinal))
-                {
-                    minScore = Math.Min(minScore, h.Score);
-                    maxScore = Math.Max(maxScore, h.Score);
-                    moduleScores.Add(h.Score);
-                }
-            }
-            scores[module] = moduleScores;
-        }
-        return (maxScore, minScore, scores);
-    }
-
     private Dictionary<string, Hotspot> AnalyzeLogs(string log, Config config, HotspotCriteria criteria, Limits limits)
     {
         var hotspots = new Dictionary<string, Hotspot>();
-        var module = string.IsNullOrEmpty(criteria.Module) ? "" : PathUtils.NormalizeFolder(criteria.Module);
+        var inModule = ModuleFilter(criteria.Module, config.Scopes);
         var parseOptions = new ParseOptions { Limits = limits, Filter = config.Filter };
 
         GitLogParser.Parse(log, entry =>
         {
             foreach (var change in entry.Body)
             {
-                if (!change.Path.StartsWith(module, StringComparison.Ordinal)) continue;
+                if (!inModule(change.Path)) continue;
 
                 if (!hotspots.TryGetValue(change.Path, out var hotspot))
                 {
@@ -142,6 +122,19 @@ public sealed class HotspotAnalyzer
         }, parseOptions);
 
         return hotspots;
+    }
+
+    /// <summary>Selects the files of a module; any other folder can be given as well.</summary>
+    private static Func<string, bool> ModuleFilter(string module, List<string> scopes)
+    {
+        if (string.IsNullOrEmpty(module)) return _ => true;
+
+        var folder = PathUtils.NormalizeFolder(module);
+        var index = scopes.FindIndex(scope => PathUtils.NormalizeFolder(scope) == folder);
+        if (index < 0) return file => file.StartsWith(folder, StringComparison.Ordinal);
+
+        var modules = new ModuleMap(scopes);
+        return file => modules.IndexOf(file) == index;
     }
 
     private int CalcComplexity(LogBodyEntry change, HotspotCriteria criteria)
