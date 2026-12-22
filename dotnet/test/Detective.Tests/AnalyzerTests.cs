@@ -42,6 +42,24 @@ public class AnalyzerTests
     }
 
     [Fact]
+    public void Extension_blocks_are_not_types_of_their_own()
+    {
+        const string code = """
+            static class Extensions
+            {
+                extension(string text)
+                {
+                    bool IsBlank => text.Trim() == "";
+                    string Twice() => text + text;
+                }
+            }
+            """;
+        var m = CSharpComplexityAnalyzer.FileMetrics(code, "Extensions.cs");
+        Assert.Equal(1, m.TypeCount);
+        Assert.Equal(1, m.MethodCount);
+    }
+
+    [Fact]
     public void Glob_matcher_includes_positive_and_excludes_negative()
     {
         var g = new GlobMatcher(new[] { "**/*.cs", "!**/*.g.cs" });

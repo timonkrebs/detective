@@ -56,6 +56,17 @@ public class DependencyAnalyzerTests
     }
 
     [Fact]
+    public void Members_of_extension_blocks_count()
+    {
+        var deps = Analyze(
+            ("A/A.csproj", PlainProject),
+            ("A/Caller.cs", "class Caller { bool M(string s) => s.IsBlank; }"),
+            ("A/Extensions.cs", "static class Extensions { extension(string s) { public bool IsBlank => s.Trim() == \"\"; } }"));
+
+        Assert.Equal(new[] { "A/Extensions.cs" }, deps["A/Caller.cs"]);
+    }
+
+    [Fact]
     public void References_are_transitive_and_can_come_from_build_props()
     {
         var deps = Analyze(

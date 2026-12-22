@@ -35,16 +35,16 @@ over the teams, aliases and log filters of an existing `.detective/config.json`.
 ```
 dotnet/
   src/
-    Detective.Core/        net8.0          Analysis engine (git + Roslyn). No UI deps.
-    Detective.ViewModels/  net8.0          Reactive store built on MemoizR.
-    Detective.Api/         net8.0          ASP.NET Core Web API + Angular host.
-    Detective.Cli/         net8.0          Console runner (great for CI / headless).
-    Detective.Wpf/         net8.0-windows  WPF/XAML shell (runs on Windows only).
+    Detective.Core/        net10.0          Analysis engine (git + Roslyn). No UI deps.
+    Detective.ViewModels/  net10.0          Reactive store built on MemoizR.
+    Detective.Api/         net10.0          ASP.NET Core Web API + Angular host.
+    Detective.Cli/         net10.0          Console runner (great for CI / headless).
+    Detective.Wpf/         net10.0-windows  WPF/XAML shell (runs on Windows only).
   test/
-    Detective.Tests/       net8.0          xUnit tests for Core, ViewModels, Api and Cli.
+    Detective.Tests/       net10.0          xUnit tests for Core, ViewModels, Api and Cli.
 ```
 
-`Core`, `ViewModels`, `Api`, `Cli` and the tests are plain `net8.0` and build/run
+`Core`, `ViewModels`, `Api`, `Cli` and the tests are plain `net10.0` and build/run
 on any platform. Only `Detective.Wpf` is Windows-only. The same `Detective.Core`
 engine powers all three front ends (CLI, WPF, Web/Angular) — no duplicated logic.
 
@@ -80,9 +80,11 @@ recomputes *only* the hotspots — coupling and team alignment are untouched.
 
 After every input change, `UpdateAsync` asks the memos one after the other and puts the
 results into the bound properties. It does so instead of MemoizR's reactions because
-MemoizR 0.1.4 can miss an input change when memos are evaluated in parallel.
+MemoizR 0.1.6 can miss an input change when memos are evaluated in parallel.
 
 ## Running it
+
+Everything here needs the .NET 10 SDK.
 
 ### CLI (any platform)
 
@@ -174,8 +176,7 @@ cd dotnet
 ```
 
 The WPF project runs on Windows only, but `dotnet build src/Detective.Wpf` also
-compiles it on other platforms. The exception is Ubuntu's `dotnet-sdk-8.0` package,
-which lacks the Windows Desktop targets; its `dotnet-sdk-10.0` has them.
+compiles it on other platforms.
 
 ## Credits
 

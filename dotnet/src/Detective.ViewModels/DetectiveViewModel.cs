@@ -105,7 +105,7 @@ public sealed class DetectiveViewModel : ObservableObject
 
     /// <summary>
     /// Runs an analysis on a worker thread. A failure becomes part of the result, because
-    /// after an exception MemoizR 0.1.4 goes on to answer with the previous value.
+    /// after an exception MemoizR 0.1.6 goes on to answer with the previous value.
     /// </summary>
     private static async Task<Outcome<T>> RunAsync<T>(Func<T> analysis) where T : class
     {
@@ -274,7 +274,7 @@ public sealed class DetectiveViewModel : ObservableObject
 
     /// <summary>
     /// Changes signals and shows the new results. One update at a time, and within it one memo
-    /// after the other: MemoizR 0.1.4 loses input changes and dependencies when memos are
+    /// after the other: MemoizR 0.1.6 loses input changes and dependencies when memos are
     /// evaluated in parallel, which is also why this does not use its reactions.
     /// </summary>
     private async Task UpdateAsync(Func<Task> setInputs)
@@ -298,8 +298,8 @@ public sealed class DetectiveViewModel : ObservableObject
         }
     }
 
-    // The scope records what a memo reads. MemoizR 0.1.4 and 0.1.6 only reference it weakly: after
-    // a garbage collection during an analysis, the memo no longer notices when its inputs change.
+    // The scope records what a memo reads. MemoizR 0.1.6 only references it weakly: after a
+    // garbage collection during an analysis, the memo no longer notices when its inputs change.
     // Fixed on MemoizR's main branch; with the next release, the scope and these two can go.
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Context")]
     private static extern Context ContextOf(MemoFactory factory);

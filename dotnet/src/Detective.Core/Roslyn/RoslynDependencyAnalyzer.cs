@@ -103,7 +103,7 @@ public static class RoslynDependencyAnalyzer
             files.Select(f => trees[f]).Append(CSharpSyntaxTree.ParseText(project.GlobalUsings, ParseOptions)),
             // Not the assemblies of this process: depending on how it was published they are missing or
             // mixed with others (Roslyn, MemoizR, Detective itself) that a repo may contain as source.
-            Net80.References.All.Concat<MetadataReference>(Reachable(project)
+            Net100.References.All.Concat<MetadataReference>(Reachable(project)
                 .Select(folder => compilations.GetValueOrDefault(folder)?.ToMetadataReference())
                 .OfType<MetadataReference>()),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));

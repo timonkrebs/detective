@@ -55,7 +55,9 @@ public static class CSharpComplexityAnalyzer
         var root = tree.GetRoot();
 
         var methods = root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>().ToList();
-        var types = root.DescendantNodes().OfType<TypeDeclarationSyntax>().ToList();
+        // For Roslyn, the "extension(...) { }" blocks of C# 14 are type declarations as well.
+        var types = root.DescendantNodes().OfType<TypeDeclarationSyntax>()
+            .Where(t => t is not ExtensionBlockDeclarationSyntax).ToList();
 
         var maxMethodLength = 0;
         foreach (var method in methods)
