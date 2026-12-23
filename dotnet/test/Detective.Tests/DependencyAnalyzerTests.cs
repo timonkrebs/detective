@@ -43,6 +43,19 @@ public class DependencyAnalyzerTests
     }
 
     [Fact]
+    public void The_parts_of_a_type_belong_together()
+    {
+        var deps = Analyze(
+            ("A/Order.cs", "namespace Shop; partial class Order { int id; }"),
+            ("A/Order.Price.cs", "namespace Shop; partial class Order { int price; }"),
+            ("A/Order.History.cs", "namespace History; partial class Order { }"));
+
+        Assert.Equal(new[] { "A/Order.Price.cs" }, deps["A/Order.cs"]);
+        Assert.Equal(new[] { "A/Order.cs" }, deps["A/Order.Price.cs"]);
+        Assert.Empty(deps["A/Order.History.cs"]);
+    }
+
+    [Fact]
     public void Members_count_even_when_their_type_is_not_named()
     {
         var deps = Analyze(
