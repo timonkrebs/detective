@@ -51,8 +51,8 @@ internal sealed class CSharpProject
     /// <summary>Source text with the <c>global using</c> directives the SDK would generate.</summary>
     public string GlobalUsings => _globalUsings.ToString();
 
-    /// <summary>The preprocessor symbols of each target framework and build configuration, the newest framework first.</summary>
-    public List<CSharpParseOptions> ParseOptions { get; private set; } = new();
+    /// <summary>Each target framework with the preprocessor symbols of each build configuration, the newest framework first.</summary>
+    public List<(string Framework, CSharpParseOptions Symbols)> Builds { get; private set; } = new();
 
     /// <summary>
     /// Whether the project compiles the file. Usually it does so with all files in its folder, but
@@ -67,7 +67,7 @@ internal sealed class CSharpProject
         var project = new CSharpProject(string.Empty);
         project.References.UnionWith(projects);
         project._globalUsings.Append(ImplicitUsings);
-        project.AddParseOptions(AnyFramework, new());
+        project.AddBuilds(AnyFramework, new());
         return project;
     }
 
@@ -147,7 +147,7 @@ internal sealed class CSharpProject
                         AddCompileItems(compileItems, element, canRemove: file != files[0]);
                         break;
 
-                    // The last one belongs to old project files: their frameworks define no symbols.
+                    // The last one belongs to old project files and looks like "v4.7.2".
                     case "TargetFramework" or "TargetFrameworks" or "TargetFrameworkVersion" when element.Value.Length > 0:
                         if (!IsConditional(element)) frameworks.Clear();
                         frameworks.AddRange(Split(element.Value).Where(f => !f.StartsWith("$(TargetFramework")));
@@ -163,20 +163,24 @@ internal sealed class CSharpProject
         if (implicitUsings) _globalUsings.Append(ImplicitUsings);
         // Without an SDK a project lists all its files. If it has no such list, that is somewhere we do not look.
         _compiled.Add((defaultItems && (usesSdk || !compileItems.Exists(item => item.Included)), compileItems));
-        AddParseOptions(frameworks, constants);
+        AddBuilds(frameworks, constants);
     }
 
-    private void AddParseOptions(IEnumerable<string> frameworks, Constants constants)
+    private void AddBuilds(IEnumerable<string> frameworks, Constants constants)
     {
         var newest = FrameworkSymbols.Of(AnyFramework[0]).ToList();
-        ParseOptions = frameworks
+        Builds = frameworks
             .DefaultIfEmpty("$(TargetFramework)")
             .SelectMany(framework => framework.Contains("$(") ? AnyFramework : new[] { framework })
-            .SelectMany(_ => constants.Alternatives(), (framework, symbols) => new CSharpParseOptions(
-                LanguageVersion.Preview, preprocessorSymbols: FrameworkSymbols.Of(framework).Concat(symbols).Distinct().Order()))
-            .Concat(ParseOptions)
+            // Only the SDK defines symbols for the framework, not an old project file.
+            .Select(framework => framework.StartsWith('v')
+                ? (Name: "net" + framework[1..].Replace(".", ""), Symbols: Array.Empty<string>())
+                : (Name: framework, Symbols: FrameworkSymbols.Of(framework)))
+            .SelectMany(_ => constants.Alternatives(), (framework, symbols) => (framework.Name, Symbols: new CSharpParseOptions(
+                LanguageVersion.Preview, preprocessorSymbols: framework.Symbols.Concat(symbols).Distinct().Order())))
+            .Concat(Builds)
             .Distinct()
-            .OrderByDescending(options => options.PreprocessorSymbolNames.Intersect(newest).Count())
+            .OrderByDescending(build => build.Symbols.PreprocessorSymbolNames.Intersect(newest).Count())
             .ToList();
     }
 

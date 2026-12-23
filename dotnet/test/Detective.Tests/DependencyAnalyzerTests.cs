@@ -309,6 +309,10 @@ public class DependencyAnalyzerTests
     [Theory]
     [InlineData("<TargetFramework>net8.0</TargetFramework>", "Core Net8OrLater Slow")]
     [InlineData("<TargetFramework>net6.0-windows</TargetFramework>", "Core Slow Windows")]
+    [InlineData("<TargetFramework>net6.0-windows10.0.19041.0</TargetFramework>", "Core Slow Windows Windows10")]
+    [InlineData("<TargetFramework>net6.0-android</TargetFramework>", "Android33OrLater Core Slow")]
+    [InlineData("<TargetFramework>net6.0-android31.0</TargetFramework>", "Core Slow")]
+    [InlineData("<TargetFramework>uap10.0</TargetFramework>", "Slow Uwp")]
     [InlineData("<TargetFramework>netstandard2.0</TargetFramework>", "Slow Standard")]
     [InlineData("<TargetFrameworks>net48;net8.0</TargetFrameworks>", "Core Framework Net8OrLater Slow")]
     [InlineData("<TargetFramework>net6.0</TargetFramework><DefineConstants>$(DefineConstants);FAST</DefineConstants>", "Core Fast")]
@@ -337,6 +341,15 @@ public class DependencyAnalyzerTests
             #if WINDOWS
                 Windows windows;
             #endif
+            #if WINDOWS10_0_17763_0_OR_GREATER && !WINDOWS10_0_22000_0_OR_GREATER
+                Windows10 windows10;
+            #endif
+            #if ANDROID33_0_OR_GREATER
+                Android33OrLater android33OrLater;
+            #endif
+            #if UAP
+                Uwp uwp;
+            #endif
             #if FAST
                 Fast fast;
             #else
@@ -347,7 +360,7 @@ public class DependencyAnalyzerTests
             #endif
             }
             """;
-        var types = "Core Framework Standard Net8OrLater Windows Fast Slow Never".Split(' ');
+        var types = "Core Framework Standard Net8OrLater Windows Windows10 Android33OrLater Uwp Fast Slow Never".Split(' ');
 
         var deps = Analyze(types.Select(type => ($"A/{type}.cs", $"class {type} {{ }}"))
             .Append(("A/A.csproj", $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup>{properties}</PropertyGroup></Project>"))
@@ -404,6 +417,158 @@ public class DependencyAnalyzerTests
         Assert.Equal(new[] { "Lib/Api.cs", "Lib/Shared.cs" }, deps["Lib/Adapter.cs"]);
         foreach (var file in deps.Keys.Where(file => file.StartsWith("App/") || file == "Lib/Polyfill.cs"))
             Assert.Equal(new[] { "Lib/Api.cs" }, deps[file]);
+    }
+
+    [Theory]
+    [InlineData("<TargetFramework>net10.0</TargetFramework>", "Net80")]
+    [InlineData("<TargetFramework>net10.0-windows</TargetFramework>", "Windows")]
+    [InlineData("<TargetFramework>net6.0</TargetFramework>", "Standard21")] // net8.0 is too new
+    [InlineData("<TargetFramework>netcoreapp2.1</TargetFramework>", "Standard20")]
+    [InlineData("<TargetFramework>netstandard2.0</TargetFramework>", "Standard20")]
+    [InlineData("<TargetFramework>net48</TargetFramework>", "Net48")]
+    [InlineData("<TargetFramework>net472</TargetFramework>", "Net40")]
+    [InlineData("<TargetFrameworks>net48;net8.0</TargetFrameworks>", "Net48", "Net80")]
+    [InlineData("<TargetFramework>uap10.0</TargetFramework>", "Uwp")]
+    [InlineData("<TargetFramework>monoandroid10.0</TargetFramework>", "Standard20")]
+    // Old project files
+    [InlineData("<TargetFrameworkVersion>v4.8</TargetFrameworkVersion>", "Net48")]
+    [InlineData("<TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>", "Net40")]
+    public void Projects_see_the_build_of_a_reference_that_fits_their_framework(string framework, params string[] expected)
+    {
+        const string factory = """
+            public class Factory
+            {
+            #if NET48_OR_GREATER
+                public Net48 Create() => null;
+            #elif NETFRAMEWORK
+                public Net40 Create() => null;
+            #elif NETSTANDARD2_1_OR_GREATER
+                public Standard21 Create() => null;
+            #elif NETSTANDARD
+                public Standard20 Create() => null;
+            #elif WINDOWS
+                public Windows Create() => null;
+            #elif NET
+                public Net80 Create() => null;
+            #elif UAP
+                public Uwp Create() => null;
+            #endif
+            }
+            """;
+        var types = "Net40 Net48 Net80 Standard20 Standard21 Uwp Windows".Split(' ');
+        var deps = Analyze(types.Select(type => ($"Lib/{type}.cs", $"public class {type} {{ public int Size; }}")).Concat(new[]
+        {
+            ("Lib/Lib.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFrameworks>net8.0;net8.0-windows;netstandard2.1;netstandard2.0;net48;net40;uap10.0</TargetFrameworks></PropertyGroup></Project>"),
+            ("Lib/Factory.cs", factory),
+            // This project sees another build of the factory, but passes on the one its own users see.
+            ("Middle/Middle.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>netstandard2.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"..\\Lib\\Lib.csproj\" /></ItemGroup></Project>"),
+            ("Middle/Provider.cs", "public class Provider { public Factory Value; }"),
+            ("App/App.csproj", $"<Project><PropertyGroup>{framework}</PropertyGroup><ItemGroup><ProjectReference Include=\"..\\Middle\\Middle.csproj\" /></ItemGroup></Project>"),
+            ("App/Main.cs", "class Main { int Size(Provider provider) => provider.Value.Create().Size; }"),
+        }).ToArray());
+
+        Assert.Equal(expected.Select(type => $"Lib/{type}.cs").Prepend("Lib/Factory.cs").Append("Middle/Provider.cs"), deps["App/Main.cs"]);
+    }
+
+    [Theory]
+    [InlineData("partial class Factory { public Old Create(int size) => null; }", "", "provider.Factory.Create(1).Size")]
+    [InlineData("partial class Factory { public Old this[int i] => null; }", "partial class Factory { public New this[int i] => null; }", "provider.Factory[0].Size")]
+    [InlineData("class Derived : Old { }", "class Derived : New { }", "provider.GetDerived().Size")]
+    [InlineData("global using Item = Old;", "global using Item = New;", "provider.GetItem().Size")]
+    public void Code_without_if_counts_for_every_framework_as_well(string framework, string core, string use)
+    {
+        const string provider = """
+            public class Provider
+            {
+                public Factory Factory;
+                public Derived GetDerived() => null;
+                public Item GetItem() => null;
+            }
+            public partial class Factory { public New Create(int size, int height = 0) => null; }
+            """;
+        const string project = "<PropertyGroup><TargetFrameworks>net8.0;net48</TargetFrameworks></PropertyGroup>";
+        var deps = Analyze(
+            ("Lib/Lib.csproj", $"<Project Sdk=\"Microsoft.NET.Sdk\">{project}</Project>"),
+            ("Lib/Provider.cs", provider),
+            ("Lib/Conditional.cs", $"#if NETFRAMEWORK\n{framework}\n#else\n{core}\n#endif"),
+            ("Lib/Old.cs", "public class Old { public int Size; }"),
+            ("Lib/New.cs", "public class New { public int Size; }"),
+            ("App/App.csproj", $"<Project Sdk=\"Microsoft.NET.Sdk\">{project}<ItemGroup><ProjectReference Include=\"..\\Lib\\Lib.csproj\" /></ItemGroup></Project>"),
+            ("App/Main.cs", $"class Main {{ int Get(Provider provider) => {use}; }}"));
+
+        Assert.Equal(new[] { "Lib/New.cs", "Lib/Old.cs" }, deps["App/Main.cs"].Where(file => file is "Lib/New.cs" or "Lib/Old.cs"));
+    }
+
+    [Theory]
+    [InlineData("#if NET\nusing Core;\n#else\nusing Framework;\n#endif\nclass Main { void Run() { Item item = null; } }")]
+    [InlineData("class Main { void Run(Provider provider) { var item = provider.Item; } }")]
+    public void The_same_code_can_mean_something_else_for_another_framework(string main)
+    {
+        var deps = Analyze(
+            ("A/A.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFrameworks>net8.0;net48</TargetFrameworks></PropertyGroup></Project>"),
+            ("A/Item.Core.cs", "namespace Core; class Item { }"),
+            ("A/Item.Framework.cs", "namespace Framework; class Item { }"),
+            ("A/Provider.cs", "#if NET\nusing Core;\n#else\nusing Framework;\n#endif\nclass Provider { public Item Item; }"),
+            ("A/Main.cs", main));
+
+        Assert.Equal(new[] { "A/Item.Core.cs", "A/Item.Framework.cs" }, deps["A/Main.cs"].Where(file => file != "A/Provider.cs"));
+    }
+
+    [Fact]
+    public void Code_for_a_constant_sees_every_build_of_a_reference()
+    {
+        const string factory = """
+            public class Factory
+            {
+            #if NETFRAMEWORK
+                public Old CreateOld() => null;
+            #endif
+            #if SPECIAL
+                public Special CreateSpecial() => null;
+            #endif
+            }
+            """;
+        const string main = """
+            class Main
+            {
+            #if OLD
+                int Old(Factory factory) => factory.CreateOld().Size;
+            #endif
+                int Special(Factory factory) => factory.CreateSpecial().Size;
+            }
+            """;
+        var deps = Analyze(
+            ("Lib/Lib.csproj", """
+                <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net48</TargetFrameworks></PropertyGroup>
+                <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'"><DefineConstants>DEBUG;TRACE;SPECIAL</DefineConstants></PropertyGroup></Project>
+                """),
+            ("Lib/Factory.cs", factory),
+            ("Lib/Old.cs", "public class Old { public int Size; }"),
+            ("Lib/Special.cs", "public class Special { public int Size; }"),
+            ("App/App.csproj", """
+                <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net8.0;net48</TargetFrameworks></PropertyGroup>
+                <PropertyGroup Condition="'$(TargetFramework)' == 'net48'"><DefineConstants>$(DefineConstants);OLD</DefineConstants></PropertyGroup>
+                <ItemGroup><ProjectReference Include="..\Lib\Lib.csproj" /></ItemGroup></Project>
+                """),
+            ("App/Main.cs", main));
+
+        Assert.Equal(new[] { "Lib/Factory.cs", "Lib/Old.cs", "Lib/Special.cs" }, deps["App/Main.cs"]);
+    }
+
+    [Theory]
+    [InlineData("net8.0", "Lib/Clock.Core.cs")]
+    [InlineData("net48", "Lib/Clock.Framework.cs", "Lib/HashCode.cs")]
+    public void Types_for_other_frameworks_do_not_count_when_there_is_one_for_this(string framework, params string[] expected)
+    {
+        var deps = Analyze(
+            ("Lib/Lib.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFrameworks>net8.0;net48</TargetFrameworks></PropertyGroup></Project>"),
+            ("Lib/Clock.Core.cs", "#if NET\npublic class Clock { }\n#endif"),
+            ("Lib/Clock.Framework.cs", "#if !NET\npublic class Clock { }\n#endif"),
+            ("Lib/HashCode.cs", "#if !NET\nnamespace System { public struct HashCode { } }\n#endif"),
+            ("App/App.csproj", $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>{framework}</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"..\\Lib\\Lib.csproj\" /></ItemGroup></Project>"),
+            ("App/Main.cs", "using System; class Main { Clock clock; HashCode hash; }"));
+
+        Assert.Equal(expected, deps["App/Main.cs"]);
     }
 
     [Fact]

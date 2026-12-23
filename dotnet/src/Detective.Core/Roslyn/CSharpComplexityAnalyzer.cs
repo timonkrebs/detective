@@ -49,10 +49,7 @@ public static class CSharpComplexityAnalyzer
         {
             yield return CSharpParseOptions.Default;
 
-            var symbols = CSharpSyntaxTree.ParseText(sourceCode).GetRoot().DescendantTrivia(node => node.ContainsDirectives)
-                .Select(trivia => trivia.GetStructure()).OfType<ConditionalDirectiveTriviaSyntax>()
-                .SelectMany(directive => directive.Condition.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
-                .Select(symbol => symbol.Identifier.ValueText).Distinct().ToList();
+            var symbols = ConditionalCode.Symbols(CSharpSyntaxTree.ParseText(sourceCode));
             yield return CSharpParseOptions.Default.WithPreprocessorSymbols(symbols);
             foreach (var symbol in symbols) yield return CSharpParseOptions.Default.WithPreprocessorSymbols(symbol);
             foreach (var symbol in symbols) yield return CSharpParseOptions.Default.WithPreprocessorSymbols(symbols.Where(s => s != symbol));

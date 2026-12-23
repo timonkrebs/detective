@@ -1,4 +1,3 @@
-using Basic.Reference.Assemblies;
 using Detective.Core.Infrastructure;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -18,24 +17,20 @@ namespace Detective.Core.Roslyn;
 /// not loaded; code that cannot be resolved without them adds no dependency.</para>
 ///
 /// <para>What a file uses counts in any project that compiles it, and for any of the
-/// project's target frameworks and build configurations.</para>
+/// project's target frameworks and build configurations, see <see cref="ProjectBuilds"/>.</para>
 /// </summary>
 public static class RoslynDependencyAnalyzer
 {
     public static Dictionary<string, List<string>> BuildDeps(string repoPath, IEnumerable<string> fileGlobs)
     {
-        var projects = CSharpProject.ReadAll(repoPath);
-        var loose = CSharpProject.ForLooseFiles(projects);
-        var files = Parse(repoPath, projects, loose);
-        var compilations = Compile(projects.Append(loose), files);
+        var files = Parse(repoPath, CSharpProject.ReadAll(repoPath));
 
         // Filtered files are compiled as well, so that code using them still resolves.
         var filter = new GlobMatcher(fileGlobs);
         var deps = files.SelectMany(project => project.Select(variants => variants[0].FilePath)).Distinct().Where(filter.IsMatch)
             .ToDictionary(file => file, _ => new HashSet<string>(StringComparer.Ordinal), StringComparer.Ordinal);
 
-        var work = files.SelectMany(project => AllVariants(compilations[project.Key], project.ToList()))
-            .Where(w => deps.ContainsKey(w.Tree.FilePath));
+        var work = new ProjectBuilds(files).CompileAll().Where(w => deps.ContainsKey(w.Tree.FilePath));
         Parallel.ForEach(work, w =>
         {
             var used = UsedFiles(w.Compilation, w.Tree);
@@ -48,16 +43,14 @@ public static class RoslynDependencyAnalyzer
             d => d.Key, d => d.Value.Order(StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
     }
 
-    /// <summary>
-    /// Parses the files of each project with its preprocessor symbols. When these depend on the framework
-    /// or the configuration, a file can have several variants, see <see cref="ConditionalCode"/>.
-    /// </summary>
-    private static ILookup<CSharpProject, List<SyntaxTree>> Parse(string repoPath, List<CSharpProject> projects, CSharpProject loose)
+    /// <summary>The files each project compiles, with a syntax tree for each of its <see cref="CSharpProject.Builds"/>.</summary>
+    private static ILookup<CSharpProject, SyntaxTree[]> Parse(string repoPath, List<CSharpProject> projects)
     {
+        var loose = CSharpProject.ForLooseFiles(projects);
         var closestFirst = projects.OrderByDescending(p => p.Folder.Length).ToList();
         return SourceFiles.Find(repoPath, ".cs").AsParallel().SelectMany(ParseFile).ToLookup(x => x.Project, x => x.Variants);
 
-        IEnumerable<(CSharpProject Project, List<SyntaxTree> Variants)> ParseFile(string file)
+        IEnumerable<(CSharpProject Project, SyntaxTree[] Variants)> ParseFile(string file)
         {
             // A file belongs to the project in the closest parent folder.
             var owner = closestFirst.Find(p => CSharpProject.IsBelow(p.Folder, file));
@@ -66,52 +59,8 @@ public static class RoslynDependencyAnalyzer
 
             string text;
             try { text = File.ReadAllText(Path.Combine(repoPath, file)); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Array.Empty<(CSharpProject, List<SyntaxTree>)>(); }
-            return users.Select(project => (project, ConditionalCode.Parse(text, project.ParseOptions, file)));
-        }
-    }
-
-    /// <summary>One compilation per project, with the first variant of each file and all types of the others.</summary>
-    private static Dictionary<CSharpProject, CSharpCompilation> Compile(
-        IEnumerable<CSharpProject> projects, ILookup<CSharpProject, List<SyntaxTree>> files)
-    {
-        var compilations = new Dictionary<CSharpProject, CSharpCompilation>();
-        var started = new HashSet<CSharpProject>();
-
-        foreach (var project in projects) CompileProject(project);
-        return compilations;
-
-        void CompileProject(CSharpProject project)
-        {
-            // MSBuild rejects circular references, but a broken repository must not hang the analysis.
-            if (!started.Add(project)) return;
-            var references = project.Reachable();
-            foreach (var reference in references) CompileProject(reference);
-
-            compilations[project] = CSharpCompilation.Create(
-                "project" + compilations.Count,
-                files[project].SelectMany(variants => ConditionalCode.WithAllTypes(variants, 0))
-                    .Append(CSharpSyntaxTree.ParseText(project.GlobalUsings, project.ParseOptions[0])),
-                // Not the assemblies of this process: depending on how it was published they are missing or
-                // mixed with others (Roslyn, MemoizR, Detective itself) that a repo may contain as source.
-                Net100.References.All.Concat<MetadataReference>(references
-                    .Select(reference => compilations.GetValueOrDefault(reference)?.ToMetadataReference())
-                    .OfType<MetadataReference>()),
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        }
-    }
-
-    /// <summary>Every variant of the files, with a compilation that contains it.</summary>
-    private static IEnumerable<(CSharpCompilation Compilation, SyntaxTree Tree)> AllVariants(
-        CSharpCompilation compilation, List<List<SyntaxTree>> files)
-    {
-        foreach (var variants in files) yield return (compilation, variants[0]);
-        for (var i = 1; files.FindAll(variants => variants.Count > i) is { Count: > 0 } changed; i++)
-        {
-            var paths = changed.Select(variants => variants[i].FilePath).ToHashSet();
-            var other = compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => paths.Contains(tree.FilePath)))
-                .AddSyntaxTrees(changed.SelectMany(variants => ConditionalCode.WithAllTypes(variants, i)));
-            foreach (var variants in changed) yield return (other, variants[i]);
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Array.Empty<(CSharpProject, SyntaxTree[])>(); }
+            return users.Select(project => (project, ConditionalCode.ParseAll(text, project.Builds.ConvertAll(build => build.Symbols), file)));
         }
     }
 
