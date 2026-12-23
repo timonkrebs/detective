@@ -151,13 +151,13 @@ public class GitLogParserTests
 
     // ---- The format of GitLogProvider ---------------------------------------
 
-    private static string Log(params string[] commits) => string.Join('\0', commits);
+    internal static string Log(params string[] commits) => string.Join('\0', commits);
 
-    private static string Commit(string subject, params string[] files) =>
+    internal static string Commit(string subject, params string[] files) =>
         $"\"Dev <d@x.io>,2024-01-01T00:00:00+00:00\t{subject}\"" +
         (files.Length == 0 ? "" : "\n" + string.Concat(files.Select(file => $"1\t0\t{file}\0")));
 
-    private static string Renamed(string from, string to) => $"\0{from}\0{to}";
+    internal static string Renamed(string from, string to) => $"\0{from}\0{to}";
 
     private static List<LogEntry> Parse(string log, Limits? limits = null, Filter? filter = null)
     {

@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Detective.Core;
+using Detective.Core.Analysis;
 using Detective.Core.Model;
 using MemoizR;
 
@@ -12,7 +13,7 @@ namespace Detective.ViewModels;
 /// <para>The reactive graph:</para>
 /// <list type="bullet">
 ///   <item><b>Signals</b> (inputs): repo path, limits, hotspot min-score, metric,
-///   team-by-user, and a refresh token.</item>
+///   minimum for the hidden coupling, team-by-user, and a refresh token.</item>
 ///   <item><b>MemoizR</b> (memoized/derived): one per analysis. They depend only on
 ///   the signals they read, so e.g. moving the min-score slider recomputes
 ///   <see cref="Hotspots"/> only — coupling and team alignment are untouched.</item>
@@ -31,6 +32,7 @@ public sealed class DetectiveViewModel : ObservableObject
     private readonly Signal<Limits> _limits;
     private readonly Signal<int> _minScore;
     private readonly Signal<ComplexityMetric> _metric;
+    private readonly Signal<int> _minTogether;
     private readonly Signal<bool> _byUser;
     private readonly Signal<int> _refresh;
 
@@ -38,6 +40,7 @@ public sealed class DetectiveViewModel : ObservableObject
     private readonly MemoizR<Outcome<DetectiveEngine>> _engine;
     private readonly MemoizR<Outcome<CouplingResult>> _coupling;
     private readonly MemoizR<Outcome<ChangeCouplingResult>> _changeCoupling;
+    private readonly MemoizR<Outcome<List<HiddenCoupling>>> _hiddenCoupling;
     private readonly MemoizR<Outcome<HotspotResult>> _hotspots;
     private readonly MemoizR<Outcome<TeamAlignmentResult>> _team;
     private readonly MemoizR<Outcome<List<CodeMetrics>>> _code;
@@ -51,6 +54,7 @@ public sealed class DetectiveViewModel : ObservableObject
         _limits = _f.CreateSignal(nameof(_limits), Limits.None);
         _minScore = _f.CreateSignal(nameof(_minScore), 0);
         _metric = _f.CreateSignal(nameof(_metric), ComplexityMetric.McCabe);
+        _minTogether = _f.CreateSignal(nameof(_minTogether), HiddenCouplingAnalyzer.DefaultMinTogether);
         _byUser = _f.CreateSignal(nameof(_byUser), false);
         _refresh = _f.CreateSignal(nameof(_refresh), 0);
 
@@ -73,6 +77,14 @@ public sealed class DetectiveViewModel : ObservableObject
             var e = await _engine.Get();
             var limits = await _limits.Get();
             return await RunAsync(() => e.Value!.ChangeCoupling(limits));
+        });
+
+        _hiddenCoupling = _f.CreateMemoizR(nameof(_hiddenCoupling), async () =>
+        {
+            var e = await _engine.Get();
+            var limits = await _limits.Get();
+            var minTogether = await _minTogether.Get();
+            return await RunAsync(() => e.Value!.HiddenCoupling(minTogether, limits));
         });
 
         _hotspots = _f.CreateMemoizR(nameof(_hotspots), async () =>
@@ -165,6 +177,14 @@ public sealed class DetectiveViewModel : ObservableObject
         }
     }
 
+    private int _minTogetherInput = HiddenCouplingAnalyzer.DefaultMinTogether;
+    /// <summary>Live input: changing it recomputes only the hidden coupling.</summary>
+    public int MinTogetherInput
+    {
+        get => _minTogetherInput;
+        set { if (SetField(ref _minTogetherInput, value)) _ = UpdateAsync(() => _minTogether.Set(MinTogetherInput)); }
+    }
+
     private bool _byUserInput;
     /// <summary>Live input: changing it recomputes only the team alignment.</summary>
     public bool ByUserInput
@@ -194,6 +214,9 @@ public sealed class DetectiveViewModel : ObservableObject
         get => _changeCouplingResult;
         private set { if (SetField(ref _changeCouplingResult, value)) OnPropertyChanged(nameof(ChangeCouplingPairs)); }
     }
+
+    private List<HiddenCoupling> _hiddenCouplingResult = new();
+    public List<HiddenCoupling> HiddenCoupling { get => _hiddenCouplingResult; private set => SetField(ref _hiddenCouplingResult, value); }
 
     private HotspotResult _hotspotResult = new();
     public HotspotResult Hotspots { get => _hotspotResult; private set => SetField(ref _hotspotResult, value); }
@@ -317,6 +340,7 @@ public sealed class DetectiveViewModel : ObservableObject
             TeamAlignment = new();
             Code = new();
             Coupling = new();
+            HiddenCoupling = new();
             Status = error;
             return;
         }
@@ -334,6 +358,7 @@ public sealed class DetectiveViewModel : ObservableObject
         TeamAlignment = ResultOf("Team Alignment", await _team.Get());
         Code = ResultOf("Code", await _code.Get());
         Coupling = ResultOf("Coupling", await _coupling.Get());
+        HiddenCoupling = ResultOf("Hidden Coupling", await _hiddenCoupling.Get());
 
         Status = failures.Count == 0
             ? $"Done — {Modules.Count} modules, {Hotspots.Hotspots.Count} hotspots."

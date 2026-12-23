@@ -1,0 +1,52 @@
+using Detective.Core.Git;
+using Detective.Core.Model;
+
+namespace Detective.Core.Analysis;
+
+/// <summary>
+/// Finds files that keep changing together although neither uses the other, for example
+/// because they repeat the same logic. Whoever changes only one of them gets no hint from
+/// the compiler. New compared to the original: it combines the two kinds of coupling.
+/// </summary>
+public static class HiddenCouplingAnalyzer
+{
+    /// <summary>By chance, files change together once or twice, but hardly this often.</summary>
+    public const int DefaultMinTogether = 5;
+
+    /// <summary>With a smaller share, a file that changes all the time would be coupled to everything.</summary>
+    private const int MinPercent = 20;
+
+    /// <summary>Commits that change more files, such as a new code style, say nothing about any two of them.</summary>
+    private const int MaxFilesPerCommit = 30;
+
+    /// <param name="deps">The files each C# file uses.</param>
+    public static List<HiddenCoupling> Calc(
+        string log, Dictionary<string, List<string>> deps, Config config, int minTogether, Limits limits)
+    {
+        var commits = new Dictionary<string, int>();
+        var together = new Dictionary<(string A, string B), int>();
+
+        GitLogParser.Parse(log, entry =>
+        {
+            if (entry.Body.Count > MaxFilesPerCommit) return;
+            // Leaves out deleted files, and those in other languages: nothing is known about what they use.
+            var files = entry.Body.Select(change => change.Path).Where(deps.ContainsKey)
+                .Distinct().Order(StringComparer.Ordinal).ToList();
+
+            for (var i = 0; i < files.Count; i++)
+            {
+                commits[files[i]] = commits.GetValueOrDefault(files[i]) + 1;
+                foreach (var other in files.Skip(i + 1))
+                    together[(files[i], other)] = together.GetValueOrDefault((files[i], other)) + 1;
+            }
+        }, new ParseOptions { Limits = limits, Filter = config.Filter });
+
+        return (from pair in together
+                let files = pair.Key
+                where pair.Value >= minTogether && !deps[files.A].Contains(files.B) && !deps[files.B].Contains(files.A)
+                let result = new HiddenCoupling(files.A, files.B, pair.Value, commits[files.A] + commits[files.B] - pair.Value)
+                where result.Percent >= MinPercent
+                orderby result.Percent descending, result.Together descending
+                select result).ToList();
+    }
+}

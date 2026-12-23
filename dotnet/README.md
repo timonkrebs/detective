@@ -11,12 +11,14 @@ MemoizR signals and memos.
 
 ## What it does
 
-The same four analyses as the original, plus a Roslyn code x-ray:
+The same four analyses as the original, plus two of its own (hidden coupling and a
+Roslyn code x-ray):
 
 | Analysis | Question it answers | Source |
 | --- | --- | --- |
 | **Coupling** | Which modules depend on each other (statically)? | types and members used, resolved by Roslyn |
 | **Change coupling** | Which modules keep changing *together*? | `git log --numstat` |
+| **Hidden coupling** | Which files keep changing together although neither uses the other? | both of the above |
 | **Hotspots** | Which files are complex *and* churn a lot? | git churn × Roslyn McCabe |
 | **Team alignment** | Do team boundaries match module boundaries? | `git log` authors + teams |
 | **Code x-ray** | Per-file complexity, nesting, method/type counts | Roslyn |
@@ -35,6 +37,12 @@ references, and files it does not compile, for example because of
 project's target frameworks or build configurations compiles it. As in MSBuild, each
 of these sees the build of a referenced project that fits. **Complexity** and the
 other code metrics count the code in every branch of `#if`.
+
+**Hidden coupling** often means that files repeat the same logic, and the compiler does
+not remind anyone who changes only one of them. A pair of C# files counts when at least
+5 commits (adjustable) changed both, and these make up at least 20% of all commits that
+changed one or the other. Commits with more than 30 files say little about any two of
+them and do not count.
 
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that
@@ -71,6 +79,7 @@ every analysis is a **memo** that runs again only when something it reads has ch
 | `coupling` | `engine` | `Coupling` |
 | `code` | `engine` | `Code` |
 | `changeCoupling` | `engine`, `limits` | `ChangeCoupling` |
+| `hiddenCoupling` | `engine`, `limits`, `minTogether` | `HiddenCoupling` |
 | `hotspots` | `engine`, `limits`, `minScore`, `metric` | `Hotspots` |
 | `team` | `engine`, `limits`, `byUser` | `TeamAlignment` |
 
@@ -104,10 +113,11 @@ cd dotnet
 dotnet run --project src/Detective.Cli -- --path /path/to/repo --analysis all
 ```
 
-Useful options: `--analysis coupling|change-coupling|hotspots|team-alignment|code|all`,
-`--limit-commits N`, `--limit-months N`, `--min-score N`, `--metric McCabe|Length`,
-`--module <scope>`, `--by-user`, `--demo`, `--json`, `--fill-cache`. (`--help` for the
-full list.)
+Useful options:
+`--analysis coupling|change-coupling|hidden-coupling|hotspots|team-alignment|code|all`,
+`--limit-commits N`, `--limit-months N`, `--min-score N`, `--min-together N`,
+`--metric McCabe|Length`, `--module <scope>`, `--by-user`, `--demo`, `--json`,
+`--fill-cache`. (`--help` for the full list.)
 
 For scripts: `--json` prints one JSON document, with `--analysis all` an object that holds
 the result of each analysis. Wrong arguments and failed analyses print an error message to
@@ -129,6 +139,11 @@ Example — analyzing the MemoizR repository itself (excerpt):
     54×  MemoizR  <->  MemoizR.StructuredConcurrency
     45×  MemoizR.Reactive  <->  MemoizR.StructuredConcurrency
 
+== Hidden coupling (changed together, but neither uses the other) ==
+   76%    34 of 45   commits  MemoizR.StructuredConcurrency/ConcurrentMap.cs  <->  MemoizR.StructuredConcurrency/ConcurrentMapReduce.cs
+   76%    16 of 21   commits  MemoizR.StructuredConcurrency/StructuredReduceJob.cs  <->  MemoizR.StructuredConcurrency/StructuredResultsJob.cs
+   64%    30 of 47   commits  MemoizR/EagerRelativeSignal.cs  <->  MemoizR/Signal.cs
+
 == Hotspots (churn × complexity) ==
    score  commits  cmplx  file
     2352       42     56  MemoizR/Context.cs
@@ -144,8 +159,9 @@ dotnet run --project src\Detective.Wpf -- C:\path\to\repo
 ```
 
 Enter a repository path, click **Analyze**, and explore the tabs (Hotspots,
-Coupling, Change Coupling, Team Alignment, Code x-ray). The limits for the git history,
-the min-score slider and the metric/by-user toggles update results live through MemoizR.
+Coupling, Change Coupling, Hidden Coupling, Team Alignment, Code x-ray). The limits for
+the git history, the sliders and the metric/by-user toggles update results live through
+MemoizR.
 
 ### Web API + Angular client
 
@@ -153,7 +169,8 @@ the min-score slider and the metric/by-user toggles update results live through 
 existing Angular front end already speaks) and listens on **:3334** — the port
 `apps/frontend/proxy.conf.json` already targets. The Angular app needs no changes.
 Only its **Trend Analysis** page, which also leads to the X-Ray dialog, is not ported
-and says so.
+and says so. The app has no page for the hidden coupling, because the original backend
+does not offer that analysis.
 
 ```bash
 # API only (analyzes the given repo); Swagger UI at http://localhost:3334/swagger
@@ -164,12 +181,12 @@ DETECTIVE_REPO=/path/to/repo dotnet run --project dotnet/src/Detective.Api
 ./dotnet/dev.sh
 ```
 
-Endpoints: `/api/coupling`, `/api/change-coupling`, `/api/hotspots(+/aggregated)`,
-`/api/team-alignment`, `/api/modules`, `/api/folders`, `/api/config` (GET/POST),
-`/api/status`, `/api/cache/log(+/update)`, `/api/code`. Query params match the
-original backend (`limitCommits`, `limitMonths`, `minScore`, `metric`, `module`,
-`byUser`); the repo can be overridden per request with the path of another git repository
-in `?path=`.
+Endpoints: `/api/coupling`, `/api/change-coupling`, `/api/hidden-coupling`,
+`/api/hotspots(+/aggregated)`, `/api/team-alignment`, `/api/modules`, `/api/folders`,
+`/api/config` (GET/POST), `/api/status`, `/api/cache/log(+/update)`, `/api/code`. Query
+params match the original backend (`limitCommits`, `limitMonths`, `minScore`, `metric`,
+`module`, `byUser`), and the hidden coupling also takes `minTogether`; the repo can be
+overridden per request with the path of another git repository in `?path=`.
 
 The result DTOs serialize to the same camelCase shapes as the Angular models
 (`CouplingResult`, `HotspotResult`, `TeamAlignmentResult`, …). A changed config applies

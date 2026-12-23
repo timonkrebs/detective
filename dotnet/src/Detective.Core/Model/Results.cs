@@ -52,6 +52,16 @@ public sealed class ChangeCouplingResult
     public List<CouplingPair> Pairs() => CouplingPair.From(Matrix, Dimensions);
 }
 
+// ---- Hidden coupling (temporal, but not static) ----------------------------
+
+/// <summary>Two files that keep changing together although neither uses the other.</summary>
+/// <param name="Together">Commits that changed both files.</param>
+/// <param name="Commits">Commits that changed at least one of them.</param>
+public sealed record HiddenCoupling(string FileA, string FileB, int Together, int Commits)
+{
+    public int Percent => (int)Math.Round(100.0 * Together / Commits);
+}
+
 // ---- Hotspots --------------------------------------------------------------
 
 public sealed class HotspotCriteria

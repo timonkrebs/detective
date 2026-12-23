@@ -59,6 +59,13 @@ public sealed class DetectiveEngine
     public ChangeCouplingResult ChangeCoupling(Limits? limits = null) =>
         ChangeCouplingAnalyzer.Calc(GetLog(), Config, limits ?? Limits.None);
 
+    /// <summary>The pairs with the largest share of common commits come first.</summary>
+    public List<HiddenCoupling> HiddenCoupling(int minTogether = HiddenCouplingAnalyzer.DefaultMinTogether, Limits? limits = null)
+    {
+        var config = Config;
+        return HiddenCouplingAnalyzer.Calc(GetLog(), Deps(config), config, minTogether, limits ?? Limits.None);
+    }
+
     public TeamAlignmentResult TeamAlignment(bool byUser = false, Limits? limits = null) =>
         TeamAlignmentAnalyzer.Calc(GetLog(), Config, limits ?? Limits.None, byUser, _options.DemoMode);
 

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Detective.Core;
+using Detective.Core.Analysis;
 using Detective.Core.Model;
 
 try
@@ -36,6 +37,7 @@ static void Analyze(CliOptions options)
 
     if (Wanted("coupling")) writer.Coupling(engine.Coupling());
     if (Wanted("change-coupling")) writer.ChangeCoupling(engine.ChangeCoupling(limits));
+    if (Wanted("hidden-coupling")) writer.HiddenCoupling(engine.HiddenCoupling(options.MinTogether, limits));
     if (Wanted("team-alignment")) writer.TeamAlignment(engine.TeamAlignment(options.ByUser, limits));
     if (Wanted("hotspots")) writer.Hotspots(engine.Hotspots(criteria, limits));
     if (Wanted("code")) writer.Code(engine.CodeMetrics());
@@ -50,6 +52,7 @@ internal sealed class CliOptions
     public int LimitCommits;
     public int LimitMonths;
     public int MinScore;
+    public int MinTogether = HiddenCouplingAnalyzer.DefaultMinTogether;
     public ComplexityMetric Metric = ComplexityMetric.McCabe;
     public string Module = string.Empty;
     public bool ByUser;
@@ -67,11 +70,12 @@ internal sealed class CliOptions
             {
                 case "--path" or "-p": o.Path = Value(args, ref i); break;
                 case "--analysis" or "-a":
-                    o.Analysis = OneOf(args, ref i, "coupling", "change-coupling", "hotspots", "team-alignment", "code", "all");
+                    o.Analysis = OneOf(args, ref i, "coupling", "change-coupling", "hidden-coupling", "hotspots", "team-alignment", "code", "all");
                     break;
                 case "--limit-commits": o.LimitCommits = Number(args, ref i, min: 0); break;
                 case "--limit-months": o.LimitMonths = Number(args, ref i, min: 0); break;
                 case "--min-score": o.MinScore = Number(args, ref i, min: -1); break;
+                case "--min-together": o.MinTogether = Number(args, ref i, min: 1); break;
                 case "--metric": o.Metric = Enum.Parse<ComplexityMetric>(OneOf(args, ref i, Enum.GetNames<ComplexityMetric>())); break;
                 case "--module" or "-m": o.Module = Value(args, ref i); break;
                 case "--by-user": o.ByUser = true; break;
@@ -116,12 +120,15 @@ internal sealed class CliOptions
             Usage: detective [--path <dir>] [--analysis <name>] [options]
 
               -p, --path <dir>        Repository to analyze (default: current dir)
-              -a, --analysis <name>   coupling | change-coupling | hotspots |
-                                      team-alignment | code | all  (default: all)
+              -a, --analysis <name>   coupling | change-coupling | hidden-coupling |
+                                      hotspots | team-alignment | code | all
+                                      (default: all)
                   --limit-commits <n> Only consider the most recent <n> commits
                   --limit-months <n>  Only consider commits from the last <n> months
                   --min-score <n>     Hotspot score threshold (default: 0;
                                       -1 includes files that no longer exist)
+                  --min-together <n>  Hidden coupling threshold: commits that changed
+                                      both files (default: 5)
                   --metric <m>        McCabe | Length  (hotspot complexity)
               -m, --module <scope>    Restrict hotspots to a module/scope
                   --by-user           Team alignment broken down by user
@@ -180,6 +187,14 @@ internal sealed class ResultWriter
         foreach (var (a, b, n) in pairs.Take(20))
             Console.WriteLine($"  {n,4}×  {a}  <->  {b}");
         if (pairs.Count == 0) Console.WriteLine("  (no modules changed together)");
+    }
+
+    public void HiddenCoupling(List<HiddenCoupling> pairs)
+    {
+        if (!Table("HiddenCoupling", "Hidden coupling (changed together, but neither uses the other)", pairs)) return;
+        foreach (var pair in pairs.Take(20))
+            Console.WriteLine($"  {pair.Percent,3}%  {pair.Together,4} of {pair.Commits,-4} commits  {pair.FileA}  <->  {pair.FileB}");
+        if (pairs.Count == 0) Console.WriteLine("  (none)");
     }
 
     public void TeamAlignment(TeamAlignmentResult r)

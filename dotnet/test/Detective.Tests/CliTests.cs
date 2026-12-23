@@ -15,7 +15,8 @@ public class CliTests
     [InlineData("--min-score --json", "--min-score needs a value")]
     [InlineData("--module", "--module needs a value")]
     [InlineData("--metric 1", "--metric must be one of McCabe, Length, not '1'")]
-    [InlineData("--analysis hotspot", "--analysis must be one of coupling, change-coupling, hotspots")]
+    [InlineData("--min-together 0", "--min-together needs a whole number from 1 on, not '0'")]
+    [InlineData("--analysis hotspot", "--analysis must be one of coupling, change-coupling, hidden-coupling, hotspots")]
     public void Wrong_arguments_are_reported(string arguments, string expected)
     {
         var (exitCode, output, error) = Run(arguments.Split(' '));
@@ -47,7 +48,7 @@ public class CliTests
 
         using var all = Json("--path", repo.Path, "--json");
         Assert.Equal(
-            new[] { "Coupling", "ChangeCoupling", "TeamAlignment", "Hotspots", "Code" },
+            new[] { "Coupling", "ChangeCoupling", "HiddenCoupling", "TeamAlignment", "Hotspots", "Code" },
             all.RootElement.EnumerateObject().Select(result => result.Name));
 
         using var one = Json(repo.Path, "--json", "-a", "Hotspots", "-m", "B");
@@ -78,6 +79,21 @@ public class CliTests
         Assert.Contains("1×  B  ->  A", output);
         Assert.DoesNotContain("A  ->  B", output);
         Assert.Contains("1×  A  <->  B", output);
+    }
+
+    [Fact]
+    public void Hidden_coupling_is_shown_from_the_given_number_of_commits_on()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write("A/One.cs", "class One { int next; }");
+        repo.Commit("change only one");
+
+        var (_, output, _) = Run(repo.Path, "-a", "hidden-coupling", "--min-together", "1");
+        Assert.Contains(" 50%     1 of 2    commits  A/One.cs  <->  B/Two.cs", output);
+
+        (_, output, _) = Run(repo.Path, "-a", "hidden-coupling");
+        Assert.DoesNotContain("One.cs", output);
+        Assert.Contains("(none)", output);
     }
 
     private static (int ExitCode, string Output, string Error) Run(params string[] args)

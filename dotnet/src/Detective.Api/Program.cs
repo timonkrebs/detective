@@ -1,4 +1,5 @@
 using Detective.Core;
+using Detective.Core.Analysis;
 using Detective.Core.Model;
 using System.Collections.Concurrent;
 using System.Text.Json;
@@ -32,6 +33,9 @@ static Limits LimitsFrom(HttpRequest req)
     int? Pos(string name) => int.TryParse(req.Query[name], out var v) && v > 0 ? v : null;
     return new Limits { LimitCommits = Pos("limitCommits"), LimitMonths = Pos("limitMonths") };
 }
+
+static int MinTogetherFrom(HttpRequest req) =>
+    int.TryParse(req.Query["minTogether"], out var n) && n > 0 ? n : HiddenCouplingAnalyzer.DefaultMinTogether;
 
 static HotspotCriteria CriteriaFrom(HttpRequest req) => new()
 {
@@ -69,6 +73,7 @@ app.MapGet("/api/modules", (HttpRequest req) => Run(req, e => e.ModuleInfo()));
 app.MapGet("/api/folders", (HttpRequest req) => Run(req, e => e.Folders()));
 app.MapGet("/api/coupling", (HttpRequest req) => Run(req, e => e.Coupling()));
 app.MapGet("/api/change-coupling", (HttpRequest req) => Run(req, e => e.ChangeCoupling(LimitsFrom(req))));
+app.MapGet("/api/hidden-coupling", (HttpRequest req) => Run(req, e => e.HiddenCoupling(MinTogetherFrom(req), LimitsFrom(req))));
 app.MapGet("/api/team-alignment", (HttpRequest req) =>
     Run(req, e => e.TeamAlignment(req.Query["byUser"] == "true", LimitsFrom(req))));
 app.MapGet("/api/hotspots", (HttpRequest req) => Run(req, e => e.Hotspots(CriteriaFrom(req), LimitsFrom(req))));

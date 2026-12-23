@@ -123,6 +123,35 @@
                 </DataGrid>
             </TabItem>
 
+            <TabItem Header="Hidden Coupling">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
+                        <TextBlock Text="Files that changed together in at least" VerticalAlignment="Center" />
+                        <Slider Width="220" Minimum="2" Maximum="50" Margin="8,0"
+                                Value="{Binding MinTogetherInput}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding MinTogetherInput, StringFormat='{}{0} commits, although neither uses the other'}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                    <DataGrid ItemsSource="{Binding HiddenCoupling}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Together %" Binding="{Binding Percent, Mode=OneWay}" Width="90">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                        <Setter Property="Foreground"
+                                                Value="{Binding Percent, Mode=OneWay, Converter={StaticResource ScoreBrush}, ConverterParameter=60}" />
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Commits with both" Binding="{Binding Together}" Width="140" />
+                            <DataGridTextColumn Header="Commits with either" Binding="{Binding Commits}" Width="140" />
+                            <DataGridTextColumn Header="File A" Binding="{Binding FileA}" Width="*" />
+                            <DataGridTextColumn Header="File B" Binding="{Binding FileB}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
             <TabItem Header="Team Alignment">
                 <DockPanel>
                     <CheckBox DockPanel.Dock="Top" Content="Break down by individual user"
