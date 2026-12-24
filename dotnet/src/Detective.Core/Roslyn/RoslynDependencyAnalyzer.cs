@@ -87,6 +87,9 @@ public static class RoslynDependencyAnalyzer
                 foreach (var candidate in info.CandidateSymbols) yield return candidate;
         }
 
+        // The parts of a partial type are one type, even if none of them uses a member of another.
+        if (node is TypeDeclarationSyntax type && type.Modifiers.Any(SyntaxKind.PartialKeyword)) yield return model.GetDeclaredSymbol(type);
+
         // What the compiler calls although nothing in the code stands for it.
         if (node is CommonForEachStatementSyntax loop)
         {

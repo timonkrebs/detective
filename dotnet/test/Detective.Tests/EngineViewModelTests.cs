@@ -123,6 +123,30 @@ public class EngineViewModelTests
     }
 
     [Fact]
+    public async Task ViewModel_shows_hidden_coupling_from_the_chosen_number_of_commits_on()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        for (var i = 2; i <= 4; i++)
+        {
+            repo.Write("A/One.cs", $"class One {{ int version = {i}; }}");
+            repo.Write("B/Two.cs", $"class Two {{ int version = {i}; }}");
+            repo.Commit("change both");
+        }
+        var vm = new DetectiveViewModel { RepoPathInput = repo.Path };
+        await vm.AnalyzeAsync();
+        Assert.Empty(vm.HiddenCoupling);
+        var hotspots = vm.Hotspots;
+
+        vm.MinTogetherInput = 4;
+        await WaitUntil(() => vm.HiddenCoupling.Count == 1);
+        Assert.Equal(new HiddenCoupling("A/One.cs", "B/Two.cs", Together: 4, Commits: 4), vm.HiddenCoupling[0]);
+        Assert.Same(hotspots, vm.Hotspots);
+
+        vm.LimitCommits = 3;
+        await WaitUntil(() => vm.HiddenCoupling.Count == 0);
+    }
+
+    [Fact]
     public async Task ViewModel_shows_the_real_authors()
     {
         using var repo = BuildSampleRepo();
@@ -186,7 +210,7 @@ public class EngineViewModelTests
 
             // The static analyses do not need the git log.
             await Analyze(noCommits.Path);
-            Assert.StartsWith("Hotspots, Change Coupling, Team Alignment failed: ", vm.Status);
+            Assert.StartsWith("Hotspots, Change Coupling, Team Alignment, Hidden Coupling failed: ", vm.Status);
             Assert.Empty(vm.Hotspots.Hotspots);
             Assert.Empty(vm.TeamRows);
             Assert.Equal(new[] { "ProjC" }, vm.Modules);

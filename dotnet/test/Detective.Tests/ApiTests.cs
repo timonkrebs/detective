@@ -29,6 +29,18 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
     }
 
     [Fact]
+    public async Task Hidden_coupling_takes_a_minimum_number_of_commits()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+
+        Assert.Empty((await Get("hidden-coupling", repo.Path)).EnumerateArray());
+
+        var pairs = await _client.GetFromJsonAsync<JsonElement>(Url("hidden-coupling", repo.Path) + "&minTogether=1");
+        var pair = Assert.Single(pairs.EnumerateArray());
+        Assert.Equal("""{"fileA":"A/One.cs","fileB":"B/Two.cs","together":1,"commits":1,"percent":100}""", pair.GetRawText());
+    }
+
+    [Fact]
     public async Task Errors_have_a_message_the_app_can_show()
     {
         using var repo = TempGitRepo.WithTwoProjects();
@@ -47,7 +59,7 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
         try
         {
             foreach (var route in new[] { "config", "status", "cache/log", "cache/log/update", "modules", "folders", "coupling",
-                         "change-coupling", "team-alignment", "hotspots", "hotspots/aggregated", "code" })
+                         "change-coupling", "hidden-coupling", "team-alignment", "hotspots", "hotspots/aggregated", "code" })
             {
                 foreach (var path in new[] { folder.FullName, Path.Combine(folder.FullName, "missing") })
                 {
