@@ -8,13 +8,28 @@ try
 {
     var options = CliOptions.Parse(args);
     if (options.ShowHelp) CliOptions.PrintUsage();
+    else if (options.Check != string.Empty) return Check(options);
     else Analyze(options);
     return 0;
 }
 catch (Exception e)
 {
-    Console.Error.WriteLine($"error: {e.Message}");
+    Console.Error.WriteLine(GitHub.IsRunning ? GitHub.Annotation("error", e.Message) : $"error: {e.Message}");
     return 1;
+}
+
+static int Check(CliOptions options)
+{
+    var engine = new DetectiveEngine(new AnalysisOptions { Path = options.Path });
+    var result = engine.Check(options.Check, options.Limits);
+
+    Console.Error.WriteLine($"Detective .NET — comparing {engine.RepoPath} with {result.Base[..7]} on {options.Check}");
+    if (result.IsHistoryIncomplete) Console.Error.WriteLine("note: this clone is shallow, so only a part of the earlier changes is known");
+
+    var writer = new ResultWriter(options.Json);
+    writer.Check(result);
+    writer.Finish();
+    return result.NewViolations.Count > 0 ? 2 : 0;
 }
 
 static void Analyze(CliOptions options)
@@ -30,7 +45,7 @@ static void Analyze(CliOptions options)
         engine.FillCache();
     }
 
-    var limits = new Limits { LimitCommits = options.LimitCommits, LimitMonths = options.LimitMonths };
+    var limits = options.Limits;
     var criteria = new HotspotCriteria { Module = options.Module, MinScore = options.MinScore, Metric = options.Metric };
     var writer = new ResultWriter(options.Json);
     bool Wanted(string analysis) => options.Analysis == analysis || options.Analysis == "all";
@@ -49,6 +64,7 @@ internal sealed class CliOptions
 {
     public string Path = string.Empty;
     public string Analysis = "all";
+    public string Check = string.Empty;
     public int LimitCommits;
     public int LimitMonths;
     public int MinScore;
@@ -61,6 +77,8 @@ internal sealed class CliOptions
     public bool FillCache;
     public bool ShowHelp;
 
+    public Limits Limits => new() { LimitCommits = LimitCommits, LimitMonths = LimitMonths };
+
     public static CliOptions Parse(string[] args)
     {
         var o = new CliOptions();
@@ -72,6 +90,7 @@ internal sealed class CliOptions
                 case "--analysis" or "-a":
                     o.Analysis = OneOf(args, ref i, "coupling", "change-coupling", "hidden-coupling", "hotspots", "team-alignment", "code", "all");
                     break;
+                case "--check" or "-c": o.Check = Value(args, ref i); break;
                 case "--limit-commits": o.LimitCommits = Number(args, ref i, min: 0); break;
                 case "--limit-months": o.LimitMonths = Number(args, ref i, min: 0); break;
                 case "--min-score": o.MinScore = Number(args, ref i, min: -1); break;
@@ -117,12 +136,17 @@ internal sealed class CliOptions
             """
             Detective .NET — forensic code analysis for .NET repositories.
 
-            Usage: detective [--path <dir>] [--analysis <name>] [options]
+            Usage: detective [--path <dir>] [--analysis <name> | --check <branch>] [options]
 
               -p, --path <dir>        Repository to analyze (default: current dir)
               -a, --analysis <name>   coupling | change-coupling | hidden-coupling |
                                       hotspots | team-alignment | code | all
                                       (default: all)
+              -c, --check <branch>    Check what changed since the current branch left
+                                      <branch>, such as origin/main, instead: were
+                                      files forgotten that nearly always change along,
+                                      do new dependencies break a rule? If so, the
+                                      exit code is 2. Includes uncommitted changes.
                   --limit-commits <n> Only consider the most recent <n> commits
                   --limit-months <n>  Only consider commits from the last <n> months
                   --min-score <n>     Hotspot score threshold (default: 0;
@@ -197,6 +221,29 @@ internal sealed class ResultWriter
         if (pairs.Count == 0) Console.WriteLine("  (none)");
     }
 
+    public void Check(CheckResult r)
+    {
+        if (!Table("Check", "Possibly forgotten (changed file  ->  file that nearly always changes along)", r)) return;
+        foreach (var hint in r.MissingFiles)
+            Console.WriteLine($"  {hint.Percent,3}%  {hint.Together,4} of {hint.Changes,-4} changes  {hint.ChangedFile}  ->  {hint.File}");
+        if (r.MissingFiles.Count == 0) Console.WriteLine("  (none)");
+
+        Console.WriteLine();
+        Console.WriteLine("== New forbidden dependencies ==");
+        foreach (var violation in r.NewViolations)
+            Console.WriteLine($"  {violation.File}  ->  {violation.UsedFile}  (rule: {violation.Rule})");
+        if (r.NewViolations.Count == 0) Console.WriteLine(r.Rules > 0 ? "  (none)" : "  (the configuration has no rules)");
+        if (r.OldViolations.Count > 0) Console.WriteLine($"  (older ones, which do not count: {r.OldViolations.Count})");
+
+        if (!GitHub.IsRunning) return;
+        foreach (var hint in r.MissingFiles)
+            Console.WriteLine(GitHub.Annotation(
+                "warning", $"{hint.Together} of {hint.Changes} earlier changes to this file also changed {hint.File}. Was it forgotten?", hint.ChangedFile));
+        foreach (var violation in r.NewViolations)
+            Console.WriteLine(GitHub.Annotation(
+                "error", $"This file must not use {violation.UsedFile} (rule: {violation.Rule}).", violation.File));
+    }
+
     public void TeamAlignment(TeamAlignmentResult r)
     {
         if (!Table("TeamAlignment", "Team alignment", r)) return;
@@ -227,4 +274,15 @@ internal sealed class ResultWriter
             Console.WriteLine($"  {m.CyclomaticComplexity,5}  {m.Lines,5}  {m.MethodCount,7}  {m.MaxNestingDepth,4}  {m.FilePath}");
         if (metrics.Count == 0) Console.WriteLine("  (no C# files)");
     }
+}
+
+/// <summary>GitHub Actions shows messages in this format on the pull request, next to the file they are about.</summary>
+internal static class GitHub
+{
+    public static bool IsRunning => Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true";
+
+    public static string Annotation(string level, string message, string? file = null) =>
+        $"::{level}{(file == null ? "" : " file=" + Escape(file).Replace(":", "%3A").Replace(",", "%2C"))}::{Escape(message)}";
+
+    private static string Escape(string text) => text.Replace("%", "%25").Replace("\r", "%0D").Replace("\n", "%0A");
 }

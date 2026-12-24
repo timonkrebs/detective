@@ -62,6 +62,34 @@ public sealed record HiddenCoupling(string FileA, string FileB, int Together, in
     public int Percent => (int)Math.Round(100.0 * Together / Commits);
 }
 
+// ---- Check of a change, such as a pull request -----------------------------
+
+/// <summary>A file that nearly always changes along with a changed one, but not this time.</summary>
+/// <param name="ChangedFile">The changed file that points to it.</param>
+/// <param name="Together">Earlier changes to both files.</param>
+/// <param name="Changes">Earlier changes to <paramref name="ChangedFile"/>.</param>
+public sealed record MissingFile(string File, string ChangedFile, int Together, int Changes)
+{
+    public int Percent => (int)Math.Round(100.0 * Together / Changes);
+}
+
+/// <summary>A file uses another one although a rule forbids it.</summary>
+public sealed record ForbiddenDependency(string File, string UsedFile, DependencyRule Rule);
+
+public sealed class CheckResult
+{
+    /// <summary>The commit the changes are compared with.</summary>
+    public string Base { get; set; } = string.Empty;
+    /// <summary>True for a shallow clone: then only a part of the earlier changes is known.</summary>
+    public bool IsHistoryIncomplete { get; set; }
+    public List<MissingFile> MissingFiles { get; set; } = new();
+    /// <summary>How many rules the dependencies had to follow.</summary>
+    public int Rules { get; set; }
+    public List<ForbiddenDependency> NewViolations { get; set; } = new();
+    /// <summary>Those that were there before the change.</summary>
+    public List<ForbiddenDependency> OldViolations { get; set; } = new();
+}
+
 // ---- Hotspots --------------------------------------------------------------
 
 public sealed class HotspotCriteria

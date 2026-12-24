@@ -5,8 +5,16 @@ namespace Detective.Core.Git;
 
 internal static class ProcessRunner
 {
+    /// <summary>What a git command prints. If it fails, its error message is thrown.</summary>
+    public static string Git(string repoPath, string[] args, params (string Name, string Value)[] environment)
+    {
+        var (code, output, error) = Run("git", args, repoPath, environment);
+        if (code != 0) throw new InvalidOperationException($"git {args[0]} failed: {error.Trim()}");
+        return output;
+    }
+
     public static (int ExitCode, string StdOut, string StdErr) Run(
-        string fileName, IEnumerable<string> args, string workingDir)
+        string fileName, IEnumerable<string> args, string workingDir, params (string Name, string Value)[] environment)
     {
         var psi = new ProcessStartInfo
         {
@@ -19,6 +27,7 @@ internal static class ProcessRunner
             StandardErrorEncoding = Encoding.UTF8,
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
+        foreach (var (name, value) in environment) psi.Environment[name] = value;
 
         using var p = Process.Start(psi)!;
         // Both at once: a full buffer of the one not being read would block the process.

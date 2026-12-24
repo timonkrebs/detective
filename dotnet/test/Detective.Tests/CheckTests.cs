@@ -1,0 +1,279 @@
+using Detective.Core;
+using Detective.Core.Analysis;
+using Detective.Core.Model;
+using static Detective.Tests.GitLogParserTests;
+
+namespace Detective.Tests;
+
+/// <summary>The check of a change, such as a pull request.</summary>
+public class CheckTests
+{
+    [Fact]
+    public void Finds_files_that_nearly_always_changed_along()
+    {
+        var log = Log(Repeat(9, "Map.cs", "Reduce.cs").Append(Commit("only one", "Map.cs")).ToArray());
+
+        var hint = Assert.Single(MissingFiles(log, "Map.cs"));
+        Assert.Equal(new MissingFile("Reduce.cs", ChangedFile: "Map.cs", Together: 9, Changes: 10), hint);
+        Assert.Equal(90, hint.Percent);
+
+        Assert.Equal(new MissingFile("Map.cs", "Reduce.cs", 9, 9), Assert.Single(MissingFiles(log, "Reduce.cs")));
+        Assert.Empty(MissingFiles(log + "\0" + Commit("only one again", "Map.cs"), "Map.cs"));
+    }
+
+    [Fact]
+    public void Nothing_is_missing_when_it_is_changed_or_gone_or_when_little_is_known()
+    {
+        var log = Log(Repeat(5, "Map.cs", "Reduce.cs").ToArray());
+
+        Assert.Single(MissingFiles(log, "Map.cs"));
+        Assert.Empty(MissingFiles(log, "Map.cs", "Reduce.cs"));
+        Assert.Empty(MissingFiles(log, "Map.cs", "Reduce.cs => Fold.cs"));
+        Assert.Empty(MissingFiles(log, "Map.cs", "Fold.cs => Reduce.cs"));
+        Assert.Empty(MissingFiles(log, "Other.cs"));
+        Assert.Empty(MissingFilesAnalyzer.Calc(log, Changed("Map.cs"), new Config(), Limits.None, exists: _ => false));
+        Assert.Empty(MissingFilesAnalyzer.Calc(log, Changed("Map.cs"), new Config(), new Limits { LimitCommits = 4 }, exists: _ => true));
+    }
+
+    [Fact]
+    public void Other_languages_count_when_the_filter_has_them()
+    {
+        var log = Log(Repeat(5, "api/Item.cs", "app/item.ts").ToArray());
+        var config = new Config { Filter = { Files = { "**/*.cs", "**/*.ts" } } };
+
+        Assert.Empty(MissingFiles(log, "api/Item.cs"));
+        Assert.Equal(
+            new MissingFile("app/item.ts", "api/Item.cs", 5, 5),
+            Assert.Single(MissingFilesAnalyzer.Calc(log, Changed("api/Item.cs"), config, Limits.None, exists: _ => true)));
+    }
+
+    [Fact]
+    public void Renamed_files_are_known_by_their_old_name_and_reported_by_the_new_one()
+    {
+        var log = Log(Repeat(5, "Old.cs", "Reduce.cs").ToArray());
+
+        Assert.Equal(
+            new MissingFile("Reduce.cs", ChangedFile: "New.cs", 5, 5),
+            Assert.Single(MissingFiles(log, "Old.cs => New.cs")));
+    }
+
+    [Fact]
+    public void Each_file_is_reported_once_with_the_strongest_reason_first()
+    {
+        var log = Log(new[]
+        {
+            Repeat(9, "Map.cs", "Race.cs", "Reduce.cs"),
+            Repeat(1, "Map.cs"),
+            Repeat(6, "Api.cs", "ApiTests.cs"),
+        }.SelectMany(commits => commits).ToArray());
+
+        Assert.Equal(
+            new[] { new MissingFile("Reduce.cs", "Race.cs", 9, 9), new MissingFile("ApiTests.cs", "Api.cs", 6, 6) },
+            MissingFiles(log, "Map.cs", "Race.cs", "Api.cs"));
+    }
+
+    [Fact]
+    public void Large_changes_say_nothing_about_two_files()
+    {
+        var others = Enumerable.Range(1, 29).Select(i => $"File{i}.cs").Append("Map.cs");
+
+        Assert.Empty(MissingFiles(Log(Repeat(9, others.Append("Reduce.cs").ToArray()).ToArray()), "Map.cs"));
+        Assert.Equal(29, MissingFiles(Log(Repeat(9, others.ToArray()).ToArray()), "Map.cs").Count);
+    }
+
+    [Theory]
+    [InlineData("src/Core -> src/Web", "src/Core/A.cs", "src/Web/Pages/B.cs", true)]
+    [InlineData("src/Core -> src/Web", "src/Web/B.cs", "src/Core/A.cs", false)]
+    [InlineData("src/Core -> src/Web", "src/CoreTests/A.cs", "src/Web/B.cs", false)]
+    [InlineData("./src/Core/ -> src/{Api,Web}", "src/Core/A.cs", "src/Web/B.cs", true)]
+    // Several folders at once: each of them may use itself.
+    [InlineData("src/* -> src/*", "src/Core/A.cs", "src/Web/B.cs", true)]
+    [InlineData("src/* -> src/*", "src/Core/A.cs", "src/Core/Model/B.cs", false)]
+    [InlineData("** -> **", "src/Core/A.cs", "src/Web/B.cs", false)] // the outermost ones
+    // One folder inside of the other.
+    [InlineData("src/Core -> src/Core/Old", "src/Core/A.cs", "src/Core/Old/B.cs", true)]
+    [InlineData("src/Core -> src/Core/Old", "src/Core/Old/A.cs", "src/Core/Old/B.cs", false)]
+    [InlineData("src/Core/Model -> src/Core", "src/Core/Model/A.cs", "src/Core/B.cs", true)]
+    [InlineData("src/Core/Model -> src/Core", "src/Core/Model/A.cs", "src/Core/Model/B.cs", false)]
+    // Everything outside of a folder.
+    [InlineData("!src/Api -> src/Db", "Program.cs", "src/Db/B.cs", true)]
+    [InlineData("!src/Api -> src/Db", "src/Api/A.cs", "src/Db/B.cs", false)]
+    [InlineData("!src/Api -> src/Db", "src/Db/A.cs", "src/Db/B.cs", false)]
+    [InlineData("src/Core -> !src/Model", "src/Core/A.cs", "src/Web/B.cs", true)]
+    [InlineData("src/Core -> !src/Model", "src/Core/A.cs", "src/Model/B.cs", false)]
+    [InlineData("src/Core -> !src/Model", "src/Core/A.cs", "src/Core/B.cs", false)]
+    [InlineData(". -> src/Old", "Program.cs", "src/Old/B.cs", true)]
+    [InlineData(". -> src/Old", "src/Old/A.cs", "src/Old/B.cs", false)]
+    public void Rules_keep_folders_apart(string rule, string file, string used, bool isForbidden)
+    {
+        var deps = new Dictionary<string, List<string>> { [file] = new() { used }, [used] = new() };
+
+        var violations = new DependencyRules(new[] { Rule(rule) }).FindViolations(deps);
+
+        Assert.Equal(isForbidden ? new[] { new ForbiddenDependency(file, used, Rule(rule)) } : Array.Empty<ForbiddenDependency>(), violations);
+    }
+
+    [Theory]
+    [InlineData("A -> C", "no analyzed file is in 'C'.")]
+    [InlineData("a -> B", "no analyzed file is in 'a'.")]
+    [InlineData("!A -> !B", "one side must name a folder.")]
+    [InlineData(". -> !B", "one side must name a folder.")]
+    public void A_rule_without_effect_is_reported(string rule, string reason)
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+
+        var error = Assert.Throws<InvalidDataException>(() => Check(repo, "HEAD", rule));
+
+        Assert.Equal($"The rule '{rule}' has no effect: {reason}", error.Message);
+    }
+
+    [Fact]
+    public void Only_new_violations_count()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write("A/A.csproj", """<Project><ItemGroup><ProjectReference Include="..\B\B.csproj" /></ItemGroup></Project>""");
+        repo.Write("A/Old.cs", "class Old { Two two; }");
+        repo.Write("C/C.csproj", """<Project><ItemGroup><ProjectReference Include="..\B\B.csproj" /></ItemGroup></Project>""");
+        repo.Write("C/Moved.cs", "class Moved { Two two; }");
+        repo.Commit("uses B before there is a rule");
+        repo.Git("branch", "base");
+
+        repo.Git("mv", "A/Old.cs", "A/StillOld.cs");
+        repo.Git("mv", "C/Moved.cs", "A/Moved.cs"); // C may use B, but A may not
+        repo.Commit("rename");
+        repo.Write("A/One.cs", "class One { Two two; }"); // not committed yet
+        repo.Write("A/New.cs", "class New { Two two; }"); // not even added
+
+        var result = Check(repo, "base", "A -> B");
+
+        Assert.Equal(new[] { "A/Moved.cs", "A/New.cs", "A/One.cs" }, result.NewViolations.Select(v => v.File));
+        Assert.Equal(new ForbiddenDependency("A/StillOld.cs", "B/Two.cs", Rule("A -> B")), Assert.Single(result.OldViolations));
+        Assert.Equal(1, result.Rules);
+    }
+
+    [Fact]
+    public void Violations_stay_old_when_the_folder_and_its_rule_are_renamed()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write("A/A.csproj", """<Project><ItemGroup><ProjectReference Include="..\B\B.csproj" /></ItemGroup></Project>""");
+        repo.Write("A/One.cs", "class One { Two two; }");
+        repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "A", "to": "B" }] }""");
+        repo.Commit("rule");
+        repo.Git("branch", "base");
+
+        repo.Git("mv", "A", "Renamed");
+        var result = Check(repo, "base", "Renamed -> B");
+
+        Assert.Empty(result.NewViolations);
+        Assert.Equal("Renamed/One.cs", Assert.Single(result.OldViolations).File);
+    }
+
+    [Fact]
+    public void Files_that_are_not_in_git_do_not_count()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write("A/A.csproj", """<Project><ItemGroup><ProjectReference Include="..\B\B.csproj" /></ItemGroup></Project>""");
+        repo.Write(".gitignore", "*.g.cs");
+        repo.Commit("ignore generated code");
+        repo.Write("A/Generated.g.cs", "class Generated { Two two; }");
+
+        Assert.Empty(Check(repo, "HEAD", "A -> B").NewViolations);
+    }
+
+    /// <summary>Someone reviews a pull request as a whole, whatever its commits look like.</summary>
+    [Fact]
+    public void A_merged_branch_is_one_change_and_the_target_may_have_moved_on()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        for (var i = 0; i < 5; i++)
+        {
+            repo.Git("checkout", "-q", "-b", $"feature{i}");
+            Change("A/One.cs", i);
+            Change("B/Two.cs", i);
+            repo.Git("checkout", "-q", "-");
+            repo.Git("merge", "-q", "--no-ff", "-m", "merge", $"feature{i}");
+        }
+        repo.Git("branch", "base");
+        repo.Git("checkout", "-q", "-b", "feature");
+        Change("A/One.cs", 5);
+        repo.Git("checkout", "-q", "base");
+        Change("B/Two.cs", 5); // someone else did it, but not as part of this change
+        repo.Git("checkout", "-q", "feature");
+
+        Assert.Equal(
+            new MissingFile("B/Two.cs", "A/One.cs", Together: 6, Changes: 6), // with the first commit
+            Assert.Single(Check(repo, "base").MissingFiles));
+
+        void Change(string file, int i)
+        {
+            repo.Write(file, $"class Changed{i} {{ }}");
+            repo.Commit($"change {file}");
+        }
+    }
+
+    [Fact]
+    public void Checking_does_not_touch_what_is_staged()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write("A/A.csproj", """<Project><ItemGroup><ProjectReference Include="..\B\B.csproj" /></ItemGroup></Project>""");
+        repo.Write("A/One.cs", "class One { Two two; }");
+        repo.Commit("use B");
+        repo.Write("A/One.cs", "class One { Two again; }");
+        repo.Git("add", "A/One.cs");
+        repo.Write("A/One.cs", "class One { Two again, andAgain; }");
+        var index = File.ReadAllBytes(Path.Combine(repo.Path, ".git/index"));
+
+        Assert.Single(Check(repo, "HEAD", "A -> B").OldViolations);
+
+        Assert.Equal(index, File.ReadAllBytes(Path.Combine(repo.Path, ".git/index")));
+    }
+
+    [Fact]
+    public void Without_a_common_commit_it_says_what_to_do()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Git("branch", "base");
+        repo.Write("A/One.cs", "class One { int x; }");
+        repo.Commit("change");
+        using var clone = new TempGitRepo();
+        clone.Git("fetch", "-q", "--depth", "1", new Uri(repo.Path).AbsoluteUri, "HEAD:shallow");
+        clone.Git("checkout", "-q", "shallow");
+
+        Assert.Equal("'other' cannot be compared: fatal: Not a valid object name other", Error(repo, "other"));
+        repo.Git("checkout", "-q", "--orphan", "other");
+        repo.Commit("start again");
+        Assert.Equal("'base' and the current branch have no commit in common.", Error(repo, "base"));
+        Assert.Equal("'base' cannot be compared in a shallow clone. Fetch the whole history, with actions/checkout by 'fetch-depth: 0'.", Error(clone, "base"));
+
+        // Someone who fetched more than the last commit on purpose gets a result, and is told.
+        Assert.True(Check(clone, "HEAD").IsHistoryIncomplete);
+        Assert.False(Check(repo, "HEAD").IsHistoryIncomplete);
+
+        static string Error(TempGitRepo repo, string branch) =>
+            Assert.Throws<InvalidOperationException>(() => Check(repo, branch)).Message;
+    }
+
+    private static CheckResult Check(TempGitRepo repo, string branch, params string[] rules)
+    {
+        var engine = new DetectiveEngine(new AnalysisOptions { Path = repo.Path });
+        var config = engine.Config;
+        config.Forbidden = rules.Select(Rule).ToList();
+        engine.SaveConfig(config);
+        return engine.Check(branch);
+    }
+
+    private static DependencyRule Rule(string text)
+    {
+        var folders = text.Split(" -> ");
+        return new DependencyRule(folders[0], folders[1]);
+    }
+
+    private static List<MissingFile> MissingFiles(string log, params string[] changes) =>
+        MissingFilesAnalyzer.Calc(log, Changed(changes), new Config(), Limits.None, exists: _ => true);
+
+    private static Dictionary<string, string> Changed(params string[] files) =>
+        files.Select(file => file.Split(" => ")).ToDictionary(names => names[0], names => names[^1]);
+
+    private static IEnumerable<string> Repeat(int times, params string[] files) =>
+        Enumerable.Repeat(Commit("change", files), times);
+}

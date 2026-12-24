@@ -66,6 +66,12 @@ public sealed class GitLogProvider
         }
     }
 
+    /// <summary>
+    /// The log up to a commit, with everything a merged branch brought along as one change. The
+    /// commits of the branch itself are left out. Not cached.
+    /// </summary>
+    public string GetMainLine(string commit) => Git(LogCommand.Append("--first-parent").Append("-m").Append(commit).ToArray());
+
     /// <summary>Force a cache fill (used by the CLI <c>--fill-cache</c> switch).</summary>
     public void FillCache() => GetLog(forceRefresh: true);
 
@@ -91,10 +97,5 @@ public sealed class GitLogProvider
         }
     }
 
-    private string Git(params string[] args)
-    {
-        var (code, output, error) = ProcessRunner.Run("git", args, _repoPath);
-        if (code != 0) throw new InvalidOperationException($"git {args[0]} failed: {error.Trim()}");
-        return output;
-    }
+    private string Git(params string[] args) => ProcessRunner.Git(_repoPath, args);
 }

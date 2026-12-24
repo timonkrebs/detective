@@ -115,7 +115,7 @@ dotnet run --project src/Detective.Cli -- --path /path/to/repo --analysis all
 
 Useful options:
 `--analysis coupling|change-coupling|hidden-coupling|hotspots|team-alignment|code|all`,
-`--limit-commits N`, `--limit-months N`, `--min-score N`, `--min-together N`,
+`--check <branch>`, `--limit-commits N`, `--limit-months N`, `--min-score N`, `--min-together N`,
 `--metric McCabe|Length`, `--module <scope>`, `--by-user`, `--demo`, `--json`,
 `--fill-cache`. (`--help` for the full list.)
 
@@ -150,6 +150,49 @@ Example — analyzing the MemoizR repository itself (excerpt):
     1633       71     23  MemoizR.Tests/ReactiveTests.cs
     1394       34     41  MemoizR/MemoHandlR.cs
 ```
+
+### Checking a pull request
+
+`--check <branch>` looks only at what changed since the current branch left `<branch>`,
+including changes that are not committed yet. (`--check HEAD` looks at nothing but those.)
+
+```
+$ dotnet run --project src/Detective.Cli -- --path /path/to/repo --check origin/main
+
+== Possibly forgotten (changed file  ->  file that nearly always changes along) ==
+   94%    34 of 36   changes  src/ConcurrentMap.cs  ->  src/ConcurrentMapReduce.cs
+
+== New forbidden dependencies ==
+  src/Core/Engine.cs  ->  src/Web/Page.cs  (rule: src/Core -> src/{Api,Web})
+```
+
+**Possibly forgotten** is a file that at least 90% of the earlier changes to a changed file
+changed, too. There must have been 5 or more of them, and a merged pull request counts as
+one change. This is only a hint; it never makes the check fail. The limits are strict to
+keep hints rare: in the history of MemoizR, every 14th change to C# code would have gotten
+one. In return, only the most obvious cases are found. For hints about other languages, for
+example in a repository with Angular and .NET code, add their files to `filter.files` in
+the configuration.
+
+**Forbidden dependencies** break one of the rules in `.detective/dotnet/config.json`. If
+there are new ones, the exit code is 2. Older ones are only counted, so a rule can be
+introduced before all code follows it.
+
+```json
+{
+  "forbidden": [
+    { "from": "src/Core", "to": "src/{Api,Web}" },
+    { "from": "src/Plugins/*", "to": "src/Plugins/*" },
+    { "from": "!src/Data", "to": "src/Data/Internal" }
+  ]
+}
+```
+
+These rules say that the core knows neither the API nor the web project, that plugins do not
+use each other, and that only the data project uses its internals: `*` stands for any
+folder, and `!` for everything outside of one. A rule covers all subfolders, and a folder
+may always use itself. Rules also work within a project, where the compiler does not
+separate anything.
 
 ### WPF app (Windows)
 

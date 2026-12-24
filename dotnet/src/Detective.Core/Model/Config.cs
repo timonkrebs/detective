@@ -33,9 +33,24 @@ public sealed class Config
     [JsonPropertyName("entries")]
     public List<string> Entries { get; set; } = new();
 
+    /// <summary>Dependencies that must not be added, see <c>DetectiveEngine.Check</c>.</summary>
+    [JsonPropertyName("forbidden")]
+    public List<DependencyRule> Forbidden { get; set; } = new();
+
     /// <summary>Settings only a client knows (e.g. the Angular app's <c>focus</c>), kept when saving.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ClientSettings { get; set; }
+}
+
+/// <summary>
+/// No file below the folder <see cref="From"/> may use one below <see cref="To"/>. Both can stand for
+/// several folders (<c>src/*</c>), or for everything outside of a folder (<c>!src/Core</c>).
+/// </summary>
+public sealed record DependencyRule(
+    [property: JsonPropertyName("from"), JsonRequired] string From,
+    [property: JsonPropertyName("to"), JsonRequired] string To)
+{
+    public override string ToString() => $"{From} -> {To}";
 }
 
 public sealed class Filter

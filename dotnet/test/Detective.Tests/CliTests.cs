@@ -15,6 +15,7 @@ public class CliTests
     [InlineData("--min-score --json", "--min-score needs a value")]
     [InlineData("--module", "--module needs a value")]
     [InlineData("--metric 1", "--metric must be one of McCabe, Length, not '1'")]
+    [InlineData("--check --json", "--check needs a value")]
     [InlineData("--min-together 0", "--min-together needs a whole number from 1 on, not '0'")]
     [InlineData("--analysis hotspot", "--analysis must be one of coupling, change-coupling, hidden-coupling, hotspots")]
     public void Wrong_arguments_are_reported(string arguments, string expected)
@@ -96,7 +97,74 @@ public class CliTests
         Assert.Contains("(none)", output);
     }
 
-    private static (int ExitCode, string Output, string Error) Run(params string[] args)
+    [Fact]
+    public void A_check_fails_only_when_a_new_dependency_is_forbidden()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        Assert.Contains("(the configuration has no rules)", Run(repo.Path, "--check", "HEAD").Output);
+
+        repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "A", "to": "B" }] }""");
+        for (var i = 0; i < 5; i++)
+        {
+            repo.Write("A/One.cs", $"class One {{ int i{i}; }}");
+            repo.Write("B/Two.cs", $"class Two {{ int i{i}; }}");
+            repo.Commit("change both");
+        }
+        var (exitCode, output, error) = Run(repo.Path, "--check", "HEAD");
+        Assert.Equal((0, 2), (exitCode, output.Split("(none)").Length - 1));
+        Assert.Contains(" on HEAD", error);
+
+        repo.Write("A/A.csproj", """<Project><ItemGroup><ProjectReference Include="..\B\B.csproj" /></ItemGroup></Project>""");
+        repo.Write("A/One.cs", "class One : Two { }");
+        (exitCode, output, _) = Run(repo.Path, "--check", "HEAD");
+        Assert.Equal(2, exitCode);
+        Assert.Contains("  100%     6 of 6    changes  A/One.cs  ->  B/Two.cs", output);
+        Assert.Contains("  A/One.cs  ->  B/Two.cs  (rule: A -> B)", output);
+        Assert.DoesNotContain("::", output);
+
+        (exitCode, output, _) = Run(repo.Path, "--check", "HEAD", "--json");
+        Assert.Equal(2, exitCode);
+        using var json = JsonDocument.Parse(output);
+        Assert.Equal(1, json.RootElement.GetProperty("NewViolations").GetArrayLength());
+        Assert.Equal(100, json.RootElement.GetProperty("MissingFiles")[0].GetProperty("Percent").GetInt32());
+
+        repo.Commit("use B");
+        repo.Write("temp/.gitkeep", "");
+        var temp = Path.Combine(repo.Path, "temp");
+        (exitCode, output, _) = RunIn(new() { ["TMPDIR"] = temp, ["TMP"] = temp }, repo.Path, "--check", "HEAD");
+        Assert.Equal(0, exitCode);
+        Assert.Contains("(older ones, which do not count: 1)", output);
+        Assert.Empty(Directory.GetDirectories(temp, "detective-*")); // held the files before the change
+    }
+
+    [Fact]
+    public void In_GitHub_Actions_results_show_up_next_to_the_changed_file()
+    {
+        using var repo = new TempGitRepo();
+        repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "A", "to": "B" }] }""");
+        for (var i = 0; i < 5; i++)
+        {
+            repo.Write("A/100%, new.cs", $"class One {{ int i{i}; }}");
+            repo.Write("B/Two.cs", $"class Two {{ int i{i}; }}");
+            repo.Commit("change both");
+        }
+        repo.Write("A/100%, new.cs", "class One : Two { }");
+
+        var gitHub = new Dictionary<string, string?> { ["GITHUB_ACTIONS"] = "true" };
+        var (exitCode, output, _) = RunIn(gitHub, repo.Path, "--check", "HEAD");
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("\n::warning file=A/100%25%2C new.cs::5 of 5 earlier changes to this file also changed B/Two.cs. Was it forgotten?", output);
+        Assert.Contains("\n::error file=A/100%25%2C new.cs::This file must not use B/Two.cs (rule: A -> B).", output);
+
+        (exitCode, output, var error) = RunIn(gitHub, repo.Path, "--check", "100%");
+        Assert.Equal((1, ""), (exitCode, output));
+        Assert.StartsWith("::error::'100%25' cannot be compared: ", error);
+    }
+
+    private static (int ExitCode, string Output, string Error) Run(params string[] args) => RunIn(new(), args);
+
+    private static (int ExitCode, string Output, string Error) RunIn(Dictionary<string, string?> environment, params string[] args)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -105,6 +173,8 @@ public class CliTests
         };
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Detective.Cli.dll"));
         foreach (var arg in args) start.ArgumentList.Add(arg);
+        start.Environment["GITHUB_ACTIONS"] = null; // the tests run there as well
+        foreach (var (name, value) in environment) start.Environment[name] = value;
         using var process = Process.Start(start)!;
         var error = process.StandardError.ReadToEndAsync();
         var output = process.StandardOutput.ReadToEnd();
