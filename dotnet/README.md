@@ -41,7 +41,7 @@ other code metrics count the code in every branch of `#if`.
 **Hidden coupling** often means that files repeat the same logic, and the compiler does
 not remind anyone who changes only one of them. A pair of C# files counts when at least
 5 commits (adjustable) changed both, and these make up at least 20% of all commits that
-changed one or the other. Commits with more than 30 files say little about any two of
+changed one or the other. Commits with more than 30 C# files say little about any two of
 them and do not count.
 
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
