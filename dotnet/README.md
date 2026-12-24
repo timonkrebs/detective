@@ -1,0 +1,196 @@
+# Detective .NET
+
+A .NET rewrite of [Detective](../README.md) — forensic code analysis at the
+architectural level — that **runs on .NET**, **analyzes .NET/C# codebases** (via
+Roslyn), and is presented as a **WPF** desktop app whose reactive state is built
+on [MemoizR](https://github.com/timonkrebs/MemoizR).
+
+Where the original analyzes TypeScript/Angular workspaces and renders in Angular
+with `@ngrx/signals`, this port analyzes C# projects and renders in WPF with
+MemoizR signals and memos.
+
+## What it does
+
+The same four analyses as the original, plus a Roslyn code x-ray:
+
+| Analysis | Question it answers | Source |
+| --- | --- | --- |
+| **Coupling** | Which modules depend on each other (statically)? | types and members used, resolved by Roslyn |
+| **Change coupling** | Which modules keep changing *together*? | `git log --numstat` |
+| **Hotspots** | Which files are complex *and* churn a lot? | git churn × Roslyn McCabe |
+| **Team alignment** | Do team boundaries match module boundaries? | `git log` authors + teams |
+| **Code x-ray** | Per-file complexity, nesting, method/type counts | Roslyn |
+
+For a .NET repository, **modules ("scopes") are auto-detected as the directories
+that contain a `.csproj`** — the natural unit of modularity in .NET — mirroring
+how the original inferred modules from an Nx/TypeScript workspace. Without projects,
+or with a single one in the root folder, they are the top-level folders. A file
+belongs to the module in the closest folder above it; the module `.` holds what is
+in no other one.
+
+**Coupling** follows the project files and what they import from the repository, such
+as shared projects or `Directory.Build.props`: a project sees only the projects it
+references, and files it does not compile, for example because of
+`<Compile Remove="…" />`, do not count. Code under `#if` counts when any of the
+project's target frameworks or build configurations compiles it. As in MSBuild, each
+of these sees the build of a referenced project that fits. **Complexity** and the
+other code metrics count the code in every branch of `#if`.
+
+Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
+next to those of the TypeScript version, so both can analyze a repository that
+holds Angular **and** .NET code. The first run creates `config.json` there and takes
+over the teams, aliases and log filters of an existing `.detective/config.json`.
+
+## Solution layout
+
+```
+dotnet/
+  src/
+    Detective.Core/        net10.0          Analysis engine (git + Roslyn). No UI deps.
+    Detective.ViewModels/  net10.0          Reactive store built on MemoizR.
+    Detective.Api/         net10.0          ASP.NET Core Web API + Angular host.
+    Detective.Cli/         net10.0          Console runner (great for CI / headless).
+    Detective.Wpf/         net10.0-windows  WPF/XAML shell (runs on Windows only).
+  test/
+    Detective.Tests/       net10.0          xUnit tests for Core, ViewModels, Api and Cli.
+```
+
+`Core`, `ViewModels`, `Api`, `Cli` and the tests are plain `net10.0` and build/run
+on any platform. Only `Detective.Wpf` is Windows-only. The same `Detective.Core`
+engine powers all three front ends (CLI, WPF, Web/Angular) — no duplicated logic.
+
+## How MemoizR powers the UI
+
+`DetectiveViewModel` is the state container. It models the UI as a reactive graph
+— the .NET counterpart of an `@ngrx/signals` store. The inputs are **signals**, and
+every analysis is a **memo** that runs again only when something it reads has changed:
+
+| Memo | Reads | Shown as |
+| --- | --- | --- |
+| `engine` | `repoPath`, `refresh` | |
+| `coupling` | `engine` | `Coupling` |
+| `code` | `engine` | `Code` |
+| `changeCoupling` | `engine`, `limits` | `ChangeCoupling` |
+| `hotspots` | `engine`, `limits`, `minScore`, `metric` | `Hotspots` |
+| `team` | `engine`, `limits`, `byUser` | `TeamAlignment` |
+
+```csharp
+_minScore = _f.CreateSignal(nameof(_minScore), 0);
+
+_hotspots = _f.CreateMemoizR(nameof(_hotspots), async () =>
+{
+    var e = await _engine.Get();
+    var limits = await _limits.Get();          // dependencies are tracked automatically
+    var criteria = new HotspotCriteria { MinScore = await _minScore.Get(), Metric = await _metric.Get() };
+    return await RunAsync(() => e.Value!.Hotspots(criteria, limits));
+});
+```
+
+Because MemoizR tracks dependencies per memo, moving the **min-score slider**
+recomputes *only* the hotspots — coupling and team alignment are untouched.
+
+After every input change, `UpdateAsync` asks the memos one after the other and puts the
+results into the bound properties. It does so instead of MemoizR's reactions because
+MemoizR 0.1.6 can miss an input change when memos are evaluated in parallel.
+
+## Running it
+
+Everything here needs the .NET 10 SDK.
+
+### CLI (any platform)
+
+```bash
+cd dotnet
+dotnet run --project src/Detective.Cli -- --path /path/to/repo --analysis all
+```
+
+Useful options: `--analysis coupling|change-coupling|hotspots|team-alignment|code|all`,
+`--limit-commits N`, `--limit-months N`, `--min-score N`, `--metric McCabe|Length`,
+`--module <scope>`, `--by-user`, `--demo`, `--json`, `--fill-cache`. (`--help` for the
+full list.)
+
+For scripts: `--json` prints one JSON document, with `--analysis all` an object that holds
+the result of each analysis. Wrong arguments and failed analyses print an error message to
+stderr and end with exit code 1.
+
+Example — analyzing the MemoizR repository itself (excerpt):
+
+```
+== Coupling (static dependencies) ==
+  MemoizR                                  files=30   cohesion=18%
+  MemoizR.Reactive                         files=11   cohesion=35%
+  MemoizR.StructuredConcurrency            files=11   cohesion=49%
+
+    41×  MemoizR.Reactive  ->  MemoizR
+    25×  MemoizR.StructuredConcurrency  ->  MemoizR
+
+== Change coupling (temporal) ==
+    61×  MemoizR  <->  MemoizR.Reactive
+    54×  MemoizR  <->  MemoizR.StructuredConcurrency
+    45×  MemoizR.Reactive  <->  MemoizR.StructuredConcurrency
+
+== Hotspots (churn × complexity) ==
+   score  commits  cmplx  file
+    2352       42     56  MemoizR/Context.cs
+    1633       71     23  MemoizR.Tests/ReactiveTests.cs
+    1394       34     41  MemoizR/MemoHandlR.cs
+```
+
+### WPF app (Windows)
+
+```powershell
+cd dotnet
+dotnet run --project src\Detective.Wpf -- C:\path\to\repo
+```
+
+Enter a repository path, click **Analyze**, and explore the tabs (Hotspots,
+Coupling, Change Coupling, Team Alignment, Code x-ray). The limits for the git history,
+the min-score slider and the metric/by-user toggles update results live through MemoizR.
+
+### Web API + Angular client
+
+`Detective.Api` exposes the engine over HTTP (the same `/api/*` contract the
+existing Angular front end already speaks) and listens on **:3334** — the port
+`apps/frontend/proxy.conf.json` already targets. The Angular app needs no changes.
+Only its **Trend Analysis** page, which also leads to the X-Ray dialog, is not ported
+and says so.
+
+```bash
+# API only (analyzes the given repo); Swagger UI at http://localhost:3334/swagger
+DETECTIVE_REPO=/path/to/repo dotnet run --project dotnet/src/Detective.Api
+
+# API + Angular dev server together (proxy forwards /api -> :3334).
+# Analyzes this repository unless DETECTIVE_REPO names another one:
+./dotnet/dev.sh
+```
+
+Endpoints: `/api/coupling`, `/api/change-coupling`, `/api/hotspots(+/aggregated)`,
+`/api/team-alignment`, `/api/modules`, `/api/folders`, `/api/config` (GET/POST),
+`/api/status`, `/api/cache/log(+/update)`, `/api/code`. Query params match the
+original backend (`limitCommits`, `limitMonths`, `minScore`, `metric`, `module`,
+`byUser`); the repo can be overridden per request with the path of another git repository
+in `?path=`.
+
+The result DTOs serialize to the same camelCase shapes as the Angular models
+(`CouplingResult`, `HotspotResult`, `TeamAlignmentResult`, …). A changed config applies
+to the next request; changed source code needs a restart, as with the original backend.
+
+**Production** is a single artifact: build the Angular app into
+`Detective.Api/wwwroot`, then `dotnet publish` — the API serves both `/api/*` and
+the SPA (`UseStaticFiles` + `MapFallbackToFile`).
+
+## Building & testing
+
+```bash
+cd dotnet
+./build.sh        # builds all projects and runs the tests
+```
+
+This works on any platform. The WPF app is compiled as well, although it runs on
+Windows only.
+
+## Credits
+
+- Concept & original TypeScript implementation: [Detective](../README.md).
+- Inspired by Adam Tornhill's *Your Code as a Crime Scene*.
+- Reactive state management: [MemoizR](https://github.com/timonkrebs/MemoizR).

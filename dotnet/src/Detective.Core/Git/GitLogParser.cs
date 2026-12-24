@@ -1,0 +1,144 @@
+using System.Globalization;
+using Detective.Core.Infrastructure;
+using Detective.Core.Model;
+
+namespace Detective.Core.Git;
+
+public sealed class ParseOptions
+{
+    public Limits Limits { get; set; } = Limits.None;
+    public Filter? Filter { get; set; }
+}
+
+/// <summary>
+/// Reads the log of <see cref="GitLogProvider"/> commit by commit, newest first. Applies
+/// limits and filters, and reports every file under the name it has today.
+/// </summary>
+public static class GitLogParser
+{
+    private sealed record FileChange(int Added, int Removed, string Path, string? OldPath);
+
+    public static void Parse(string log, Action<LogEntry> callback, ParseOptions? options = null)
+    {
+        options ??= new ParseOptions();
+        var fileFilter = new GlobMatcher(
+            options.Filter?.Files is { Count: > 0 } f ? f : new List<string> { "**/*.cs" });
+        var logExcludes = options.Filter?.Logs ?? new List<string>();
+        var dateLimit = options.Limits.LimitMonths is int months and > 0
+            ? DateTimeOffset.Now.AddMonths(-months)
+            : DateTimeOffset.UnixEpoch;
+
+        var commits = ReadCommits(log);
+        if (options.Limits.LimitCommits is int limit and > 0) commits = commits.Take(limit);
+
+        var currentNames = new Dictionary<string, string>();
+        foreach (var (headerLine, files) in commits)
+        {
+            var body = files.ConvertAll(file => new LogBodyEntry
+            {
+                LinesAdded = file.Added,
+                LinesRemoved = file.Removed,
+                Path = currentNames.GetValueOrDefault(file.Path, file.Path),
+            });
+
+            // All further commits are older and know a renamed file by its old name,
+            // even if this commit itself is excluded.
+            for (var i = 0; i < files.Count; i++)
+                if (files[i].OldPath is { } oldPath) currentNames[oldPath] = body[i].Path;
+
+            // Only the header counts: a file name must not exclude a commit.
+            if (ContainsExcluded(headerLine, logExcludes)) continue;
+            var header = ParseHeader(headerLine);
+            if (header.Date < dateLimit) continue;
+
+            body.RemoveAll(entry => !fileFilter.IsMatch(entry.Path));
+            callback(new LogEntry { Header = header, Body = body });
+        }
+    }
+
+    /// <summary>
+    /// A commit is its quoted header, followed by a line break and the changed files if there
+    /// are any (a merge has none). NUL ends every file and separates the commits.
+    /// </summary>
+    private static IEnumerable<(string Header, List<FileChange> Files)> ReadCommits(string log)
+    {
+        string? header = null;
+        var files = new List<FileChange>();
+        using var fields = Fields(log).GetEnumerator();
+        while (fields.MoveNext())
+        {
+            var field = fields.Current;
+            if (field.StartsWith('"')) // files start with a number of lines
+            {
+                if (header != null) yield return (header, files);
+                var lines = field.Split('\n', 2);
+                header = lines[0];
+                files = new List<FileChange>();
+                field = lines.Length > 1 ? lines[1] : string.Empty;
+            }
+            if (field.Length == 0) continue;
+
+            var parts = field.Split('\t', 3);
+            int.TryParse(parts[0], out var added); // "-" for binary files
+            int.TryParse(parts[1], out var removed);
+            var path = parts[2];
+            string? oldPath = null;
+            if (path.Length == 0) // a renamed file: the old and the new name follow
+            {
+                fields.MoveNext();
+                oldPath = fields.Current;
+                fields.MoveNext();
+                path = fields.Current;
+            }
+            files.Add(new FileChange(added, removed, path, oldPath));
+        }
+        if (header != null) yield return (header, files);
+    }
+
+    private static IEnumerable<string> Fields(string log)
+    {
+        for (int start = 0, end; start < log.Length; start = end + 1)
+        {
+            end = log.IndexOf('\0', start);
+            if (end < 0) end = log.Length;
+            yield return log[start..end];
+        }
+    }
+
+    private static bool ContainsExcluded(string line, List<string> excludes) =>
+        excludes.Any(e => !string.IsNullOrEmpty(e) && line.Contains(e));
+
+    private static LogHeader ParseHeader(string line)
+    {
+        var info = line.Split('\t')[0];
+        var parts = info.Split(',').ToList();
+        var iso = parts[^1];
+        parts.RemoveAt(parts.Count - 1);
+        var date = ToDate(iso);
+        var fullUserName = string.Join(",", parts);
+        var userParts = fullUserName.Split('<');
+        var userName = CleanUserName(userParts[0]);
+        var email = userParts.Length > 1 ? CleanEmail(userParts[1]) : string.Empty;
+        return new LogHeader { UserName = userName, Email = email, Date = date };
+    }
+
+    private static DateTimeOffset ToDate(string iso)
+    {
+        iso = iso.Trim();
+        if (iso.EndsWith('"')) iso = iso[..^1];
+        return DateTimeOffset.TryParse(iso, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal, out var d)
+            ? d
+            : DateTimeOffset.UnixEpoch;
+    }
+
+    private static string CleanEmail(string part) =>
+        part.EndsWith('>') ? part[..^1] : part;
+
+    private static string CleanUserName(string userName)
+    {
+        userName = userName.Trim();
+        if (userName.StartsWith('"')) userName = userName[1..];
+        return userName;
+    }
+}

@@ -1,0 +1,92 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+namespace Detective.Tests;
+
+/// <summary>What the Angular app relies on beyond the analyses themselves.</summary>
+public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
+{
+    private readonly HttpClient _client;
+
+    public ApiTests(WebApplicationFactory<Program> api) => _client = api.CreateClient();
+
+    [Fact]
+    public async Task Selecting_a_folder_applies_without_a_restart()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        var folders = await Get("folders", repo.Path);
+        Assert.Equal(new[] { "A", "B" }, folders.EnumerateArray().Select(f => f.GetProperty("path").GetString()));
+        Assert.Equal(new[] { "A", "B" }, Strings(await Get("coupling", repo.Path), "dimensions"));
+
+        // The folder tree sends the whole config back, including the "focus" only the app knows.
+        var response = await _client.PostAsJsonAsync(Url("config", repo.Path), new { scopes = new[] { "B" }, focus = "B" });
+        response.EnsureSuccessStatusCode();
+
+        Assert.Equal(new[] { "B" }, Strings(await Get("coupling", repo.Path), "dimensions"));
+        Assert.Equal("B", (await Get("config", repo.Path)).GetProperty("focus").GetString());
+    }
+
+    [Fact]
+    public async Task Errors_have_a_message_the_app_can_show()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write(".detective/dotnet/config.json", "{");
+
+        var response = await _client.GetAsync(Url("coupling", repo.Path));
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Contains("not a valid configuration", await MessageOf(response));
+    }
+
+    [Fact]
+    public async Task Requests_leave_nothing_behind_outside_of_git()
+    {
+        var folder = Directory.CreateTempSubdirectory("det-test-");
+        try
+        {
+            foreach (var route in new[] { "config", "status", "cache/log", "cache/log/update", "modules", "folders", "coupling",
+                         "change-coupling", "team-alignment", "hotspots", "hotspots/aggregated", "code" })
+            {
+                foreach (var path in new[] { folder.FullName, Path.Combine(folder.FullName, "missing") })
+                {
+                    var response = await _client.GetAsync(Url(route, path));
+                    Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+                    Assert.Equal($"'{path}' is not a git repository.", await MessageOf(response));
+                }
+            }
+            await _client.PostAsJsonAsync(Url("config", folder.FullName), new { scopes = new[] { "A" } });
+
+            Assert.Empty(folder.GetFileSystemInfos());
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task What_is_not_ported_says_so()
+    {
+        var xRay = await _client.GetAsync("/api/x-ray?file=A/One.cs");
+        Assert.Equal(HttpStatusCode.NotFound, xRay.StatusCode);
+        Assert.Contains("/api/x-ray is not available", await MessageOf(xRay));
+
+        var trend = await _client.GetAsync("/api/trend-analysis/stream?maxCommits=100");
+        Assert.Equal("text/event-stream", trend.Content.Headers.ContentType?.MediaType);
+        var events = await trend.Content.ReadAsStringAsync();
+        Assert.StartsWith("data: ", events);
+        Assert.EndsWith("\n\n", events);
+        var error = JsonDocument.Parse(events["data: ".Length..]).RootElement;
+        Assert.Equal("error", error.GetProperty("type").GetString());
+        Assert.Contains("not available", error.GetProperty("message").GetString());
+    }
+
+    private static string Url(string route, string repo) => $"/api/{route}?path={Uri.EscapeDataString(repo)}";
+
+    private Task<JsonElement> Get(string route, string repo) => _client.GetFromJsonAsync<JsonElement>(Url(route, repo));
+
+    private static async Task<string?> MessageOf(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("message").GetString();
+
+    private static IEnumerable<string?> Strings(JsonElement element, string property) =>
+        element.GetProperty(property).EnumerateArray().Select(e => e.GetString());
+}

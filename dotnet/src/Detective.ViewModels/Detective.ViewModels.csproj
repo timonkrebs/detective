@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Detective.ViewModels</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- MemoizR powers the reactive state: signals -> memoized analyses -> bindable properties. -->
+    <PackageReference Include="memoizr" Version="0.1.6" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Detective.Core\Detective.Core.csproj" />
+  </ItemGroup>
+
+</Project>

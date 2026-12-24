@@ -32,3 +32,20 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  dotnet_job:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # Builds all projects and runs the tests. The WPF app is only compiled,
+      # because it needs Windows to run.
+      - name: Build and test (.NET)
+        run: bash dotnet/build.sh

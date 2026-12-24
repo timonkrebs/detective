@@ -1,0 +1,215 @@
+using System.Globalization;
+using System.Text.Json;
+using Detective.Core;
+using Detective.Core.Model;
+
+try
+{
+    var options = CliOptions.Parse(args);
+    if (options.ShowHelp) CliOptions.PrintUsage();
+    else Analyze(options);
+    return 0;
+}
+catch (Exception e)
+{
+    Console.Error.WriteLine($"error: {e.Message}");
+    return 1;
+}
+
+static void Analyze(CliOptions options)
+{
+    var engine = new DetectiveEngine(new AnalysisOptions { Path = options.Path, DemoMode = options.Demo });
+
+    Console.Error.WriteLine($"Detective .NET — analyzing {engine.RepoPath}");
+    Console.Error.WriteLine($"Modules (scopes): {engine.Config.Scopes.Count}");
+
+    if (options.FillCache)
+    {
+        Console.Error.WriteLine("Filling git log cache ...");
+        engine.FillCache();
+    }
+
+    var limits = new Limits { LimitCommits = options.LimitCommits, LimitMonths = options.LimitMonths };
+    var criteria = new HotspotCriteria { Module = options.Module, MinScore = options.MinScore, Metric = options.Metric };
+    var writer = new ResultWriter(options.Json);
+    bool Wanted(string analysis) => options.Analysis == analysis || options.Analysis == "all";
+
+    if (Wanted("coupling")) writer.Coupling(engine.Coupling());
+    if (Wanted("change-coupling")) writer.ChangeCoupling(engine.ChangeCoupling(limits));
+    if (Wanted("team-alignment")) writer.TeamAlignment(engine.TeamAlignment(options.ByUser, limits));
+    if (Wanted("hotspots")) writer.Hotspots(engine.Hotspots(criteria, limits));
+    if (Wanted("code")) writer.Code(engine.CodeMetrics());
+    writer.Finish();
+}
+
+/// <summary>Parsed command-line options.</summary>
+internal sealed class CliOptions
+{
+    public string Path = string.Empty;
+    public string Analysis = "all";
+    public int LimitCommits;
+    public int LimitMonths;
+    public int MinScore;
+    public ComplexityMetric Metric = ComplexityMetric.McCabe;
+    public string Module = string.Empty;
+    public bool ByUser;
+    public bool Json;
+    public bool Demo;
+    public bool FillCache;
+    public bool ShowHelp;
+
+    public static CliOptions Parse(string[] args)
+    {
+        var o = new CliOptions();
+        for (var i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--path" or "-p": o.Path = Value(args, ref i); break;
+                case "--analysis" or "-a":
+                    o.Analysis = OneOf(args, ref i, "coupling", "change-coupling", "hotspots", "team-alignment", "code", "all");
+                    break;
+                case "--limit-commits": o.LimitCommits = Number(args, ref i, min: 0); break;
+                case "--limit-months": o.LimitMonths = Number(args, ref i, min: 0); break;
+                case "--min-score": o.MinScore = Number(args, ref i, min: -1); break;
+                case "--metric": o.Metric = Enum.Parse<ComplexityMetric>(OneOf(args, ref i, Enum.GetNames<ComplexityMetric>())); break;
+                case "--module" or "-m": o.Module = Value(args, ref i); break;
+                case "--by-user": o.ByUser = true; break;
+                case "--json": o.Json = true; break;
+                case "--demo": o.Demo = true; break;
+                case "--fill-cache": o.FillCache = true; break;
+                case "--help" or "-h": o.ShowHelp = true; break;
+                case var path when o.Path == string.Empty && !path.StartsWith('-'): o.Path = path; break;
+                default: throw new ArgumentException($"unknown argument '{args[i]}', see --help");
+            }
+        }
+        return o;
+    }
+
+    private static string Value(string[] args, ref int i)
+    {
+        var option = args[i++];
+        return i < args.Length && !args[i].StartsWith("--") ? args[i] : throw new ArgumentException($"{option} needs a value");
+    }
+
+    private static int Number(string[] args, ref int i, int min)
+    {
+        var (option, value) = (args[i], Value(args, ref i));
+        return int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) && number >= min
+            ? number
+            : throw new ArgumentException($"{option} needs a whole number from {min} on, not '{value}'");
+    }
+
+    private static string OneOf(string[] args, ref int i, params string[] choices)
+    {
+        var (option, value) = (args[i], Value(args, ref i));
+        return choices.FirstOrDefault(choice => choice.Equals(value, StringComparison.OrdinalIgnoreCase))
+               ?? throw new ArgumentException($"{option} must be one of {string.Join(", ", choices)}, not '{value}'");
+    }
+
+    public static void PrintUsage()
+    {
+        Console.WriteLine(
+            """
+            Detective .NET — forensic code analysis for .NET repositories.
+
+            Usage: detective [--path <dir>] [--analysis <name>] [options]
+
+              -p, --path <dir>        Repository to analyze (default: current dir)
+              -a, --analysis <name>   coupling | change-coupling | hotspots |
+                                      team-alignment | code | all  (default: all)
+                  --limit-commits <n> Only consider the most recent <n> commits
+                  --limit-months <n>  Only consider commits from the last <n> months
+                  --min-score <n>     Hotspot score threshold (default: 0;
+                                      -1 includes files that no longer exist)
+                  --metric <m>        McCabe | Length  (hotspot complexity)
+              -m, --module <scope>    Restrict hotspots to a module/scope
+                  --by-user           Team alignment broken down by user
+                  --demo              Anonymize authors with demo users
+                  --fill-cache        Force-refresh the git log cache
+                  --json              Emit JSON instead of tables; with "all", one
+                                      object with the result of each analysis
+              -h, --help              Show this help
+            """);
+    }
+}
+
+/// <summary>Renders analysis results as either JSON or compact tables.</summary>
+internal sealed class ResultWriter
+{
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    private readonly bool _json;
+    private readonly Dictionary<string, object> _results = new();
+
+    public ResultWriter(bool json) => _json = json;
+
+    /// <summary>Starts a table, or keeps the result for the JSON document and returns false.</summary>
+    private bool Table(string name, string title, object result)
+    {
+        if (_json)
+        {
+            _results.Add(name, result);
+            return false;
+        }
+        Console.WriteLine();
+        Console.WriteLine($"== {title} ==");
+        return true;
+    }
+
+    public void Finish()
+    {
+        if (_json) Console.WriteLine(JsonSerializer.Serialize(_results.Count == 1 ? _results.Values.Single() : _results, Json));
+    }
+
+    public void Coupling(CouplingResult r)
+    {
+        if (!Table("Coupling", "Coupling (static dependencies)", r)) return;
+        for (var i = 0; i < r.Dimensions.Count; i++)
+            Console.WriteLine($"  {r.Dimensions[i],-40} files={r.FileCount[i],-4} cohesion={r.Cohesion[i]}%");
+        Console.WriteLine();
+        var pairs = r.Pairs();
+        foreach (var (a, b, n) in pairs)
+            Console.WriteLine($"  {n,4}×  {a}  ->  {b}");
+        if (pairs.Count == 0) Console.WriteLine("  (no module uses another one)");
+    }
+
+    public void ChangeCoupling(ChangeCouplingResult r)
+    {
+        if (!Table("ChangeCoupling", "Change coupling (temporal)", r)) return;
+        var pairs = r.Pairs();
+        foreach (var (a, b, n) in pairs.Take(20))
+            Console.WriteLine($"  {n,4}×  {a}  <->  {b}");
+        if (pairs.Count == 0) Console.WriteLine("  (no modules changed together)");
+    }
+
+    public void TeamAlignment(TeamAlignmentResult r)
+    {
+        if (!Table("TeamAlignment", "Team alignment", r)) return;
+        Console.WriteLine($"  teams: {string.Join(", ", r.Teams)}");
+        foreach (var (module, details) in r.Modules)
+        {
+            if (details.Changes.Count == 0) continue;
+            var top = details.Changes.OrderByDescending(c => c.Value).Take(3)
+                .Select(c => $"{c.Key}={c.Value}");
+            Console.WriteLine($"  {module,-40} {string.Join("  ", top)}");
+        }
+    }
+
+    public void Hotspots(HotspotResult r)
+    {
+        if (!Table("Hotspots", "Hotspots (churn × complexity)", r)) return;
+        Console.WriteLine($"  {"score",6}  {"commits",7}  {"cmplx",5}  file");
+        foreach (var h in r.Hotspots.Take(25))
+            Console.WriteLine($"  {h.Score,6}  {h.Commits,7}  {h.Complexity,5}  {h.FileName}");
+        if (r.Hotspots.Count == 0) Console.WriteLine("  (none)");
+    }
+
+    public void Code(List<CodeMetrics> metrics)
+    {
+        if (!Table("Code", "Code metrics (Roslyn x-ray)", metrics)) return;
+        Console.WriteLine($"  {"cmplx",5}  {"lines",5}  {"methods",7}  {"nest",4}  file");
+        foreach (var m in metrics.Take(25))
+            Console.WriteLine($"  {m.CyclomaticComplexity,5}  {m.Lines,5}  {m.MethodCount,7}  {m.MaxNestingDepth,4}  {m.FilePath}");
+        if (metrics.Count == 0) Console.WriteLine("  (no C# files)");
+    }
+}
