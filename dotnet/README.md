@@ -61,6 +61,7 @@ dotnet/
     Detective.Wpf/         net10.0-windows  WPF/XAML shell (runs on Windows only).
   test/
     Detective.Tests/       net10.0          xUnit tests for Core, ViewModels, Api and Cli.
+  action.yml                                GitHub Action that checks pull requests with the Cli.
 ```
 
 `Core`, `ViewModels`, `Api`, `Cli` and the tests are plain `net10.0` and build/run
@@ -193,6 +194,26 @@ use each other, and that only the data project uses its internals: `*` stands fo
 folder, and `!` for everything outside of one. A rule covers all subfolders, and a folder
 may always use itself. Rules also work within a project, where the compiler does not
 separate anything.
+
+In GitHub Actions, the results appear in the pull request, as warnings and errors on the
+changed files:
+
+```yaml
+name: Detective
+on: pull_request
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the check needs the whole history
+      - uses: timonkrebs/detective/dotnet@main
+```
+
+For that, the configuration must be part of the repository (`git add -f` if `.detective`
+is ignored), but not the cache `.detective/dotnet/log`. It may consist of the rules alone:
+as long as it does not list any `scopes`, the modules are detected in each run.
 
 ### WPF app (Windows)
 

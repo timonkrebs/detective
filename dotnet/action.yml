@@ -1,0 +1,28 @@
+name: Detective .NET check
+description: >-
+  Points out files that a pull request may have forgotten, and fails if it adds a
+  dependency that .detective/dotnet/config.json forbids.
+inputs:
+  base:
+    description: >-
+      Branch or commit to compare with. By default the target of the pull request;
+      in other workflow runs, the check is then skipped.
+  path:
+    description: Folder in the workspace that holds the repository, checked out with its whole history.
+    default: .
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-dotnet@v5
+      if: inputs.base || github.base_ref
+      with:
+        dotnet-version: 10.0.x
+    - if: inputs.base || github.base_ref
+      shell: bash
+      env:
+        BASE: ${{ inputs.base || format('origin/{0}', github.base_ref) }}
+        REPO: ${{ inputs.path }}
+      # Not started in the repository, because its global.json may ask for another SDK.
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        dotnet run --project src/Detective.Cli -c Release -- --path "$GITHUB_WORKSPACE/$REPO" --check "$BASE"
