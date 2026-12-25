@@ -151,17 +151,26 @@ public class GitLogParserTests
         Assert.All(hotspots, h => Assert.Equal(1, h.Complexity)); // -1 when the file is not found
     }
 
-    [Fact]
-    public void Messages_are_readable_whatever_encoding_the_user_has_set_for_git()
+    [Theory]
+    [InlineData("i18n.logOutputEncoding", "ISO-8859-1")]
+    [InlineData("log.showRoot", "false")]
+    [InlineData("log.diffMerges", "off")]
+    public void Settings_of_the_user_do_not_change_the_log(string name, string value)
     {
         using var repo = TempGitRepo.WithTwoProjects();
-        repo.Git("config", "i18n.logOutputEncoding", "ISO-8859-1");
+        repo.Git("checkout", "-q", "-b", "feature");
         repo.Write("A/One.cs", "class One { int size; }");
         repo.Commit("Fix für die Größe");
+        repo.Git("checkout", "-q", "-");
+        repo.Git("merge", "-q", "--no-ff", "-m", "merge", "feature");
+        var git = new GitLogProvider(repo.Path);
+        var (log, mainLine) = (git.GetLog(), git.GetMainLine("HEAD"));
 
-        var hotspot = Assert.Single(new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).BugfixHotspots(minFixes: 1));
+        repo.Git("config", name, value);
 
-        Assert.Equal("Fix für die Größe", hotspot.Fixes.Single().Message);
+        Assert.Contains("Fix für die Größe", log);
+        Assert.Equal(log, git.GetLog(forceRefresh: true));
+        Assert.Equal(mainLine, git.GetMainLine("HEAD"));
     }
 
     // ---- The format of GitLogProvider ---------------------------------------

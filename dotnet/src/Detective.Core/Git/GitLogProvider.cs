@@ -16,10 +16,10 @@ public sealed class GitLogProvider
     // With -z, Git prints file names as they are, and the old and the new one of renamed files.
     // Otherwise it escapes umlauts and joins both names in a way that cannot always be undone.
     // The ISO-8601 author date (%aI) keeps date parsing culture-invariant on .NET.
-    // The first two options override settings of the user that would change the format or the encoding.
+    // The options in the first line override settings of the user, such as log.showRoot.
     private static readonly string[] LogCommand =
     {
-        "log", "--no-show-signature", "--encoding=UTF-8",
+        "log", "--no-show-signature", "--encoding=UTF-8", "--root",
         "-z", "--find-renames", "--numstat", "--pretty=format:\"%an <%ae>,%aI%x09%s\"",
     };
 
@@ -72,7 +72,8 @@ public sealed class GitLogProvider
     /// The log up to a commit, with everything a merged branch brought along as one change. The
     /// commits of the branch itself are left out. Not cached.
     /// </summary>
-    public string GetMainLine(string commit) => Git(LogCommand.Append("--first-parent").Append("-m").Append(commit).ToArray());
+    public string GetMainLine(string commit) =>
+        Git(["-c", "log.diffMerges=separate", .. LogCommand, "--first-parent", "-m", commit]); // what -m shows is a setting, too
 
     /// <summary>Force a cache fill (used by the CLI <c>--fill-cache</c> switch).</summary>
     public void FillCache() => GetLog(forceRefresh: true);
