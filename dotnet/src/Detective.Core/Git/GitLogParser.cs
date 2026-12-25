@@ -123,7 +123,7 @@ public static class GitLogParser
     private static LogHeader ParseHeader(string line)
     {
         // The message follows after the address. A name can hold a tab as well, but no '>': Git removes it.
-        var end = line.IndexOf('\t', Math.Max(line.IndexOf(">,", StringComparison.Ordinal), 0));
+        var end = line.IndexOf('\t', line.IndexOf(">,", StringComparison.Ordinal));
         var parts = line[..end].Split(',').ToList();
         var iso = parts[^1];
         parts.RemoveAt(parts.Count - 1);

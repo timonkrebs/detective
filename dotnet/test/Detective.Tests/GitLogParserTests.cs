@@ -151,6 +151,19 @@ public class GitLogParserTests
         Assert.All(hotspots, h => Assert.Equal(1, h.Complexity)); // -1 when the file is not found
     }
 
+    [Fact]
+    public void Messages_are_readable_whatever_encoding_the_user_has_set_for_git()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Git("config", "i18n.logOutputEncoding", "ISO-8859-1");
+        repo.Write("A/One.cs", "class One { int size; }");
+        repo.Commit("Fix für die Größe");
+
+        var hotspot = Assert.Single(new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).BugfixHotspots(minFixes: 1));
+
+        Assert.Equal("Fix für die Größe", hotspot.Fixes.Single().Message);
+    }
+
     // ---- The format of GitLogProvider ---------------------------------------
 
     internal static string Log(params string[] commits) => string.Join('\0', commits);

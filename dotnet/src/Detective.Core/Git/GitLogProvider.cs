@@ -16,9 +16,11 @@ public sealed class GitLogProvider
     // With -z, Git prints file names as they are, and the old and the new one of renamed files.
     // Otherwise it escapes umlauts and joins both names in a way that cannot always be undone.
     // The ISO-8601 author date (%aI) keeps date parsing culture-invariant on .NET.
+    // The first two options override settings of the user that would change the format or the encoding.
     private static readonly string[] LogCommand =
     {
-        "log", "-z", "--find-renames", "--numstat", "--pretty=format:\"%an <%ae>,%aI%x09%s\"",
+        "log", "--no-show-signature", "--encoding=UTF-8",
+        "-z", "--find-renames", "--numstat", "--pretty=format:\"%an <%ae>,%aI%x09%s\"",
     };
 
     // One per repository, shared by all engines: whoever comes first fills the cache.
@@ -76,7 +78,7 @@ public sealed class GitLogProvider
     public void FillCache() => GetLog(forceRefresh: true);
 
     /// <summary>What the cached log depends on. Stored as the first line of the cache file.</summary>
-    private string CacheKey() => Git("log", "-1", "--format=%H").Trim() + " " + string.Join(' ', LogCommand);
+    private string CacheKey() => Git("log", "--no-show-signature", "-1", "--format=%H").Trim() + " " + string.Join(' ', LogCommand);
 
     /// <summary>The cached log, or null when it is missing or was written for another key.</summary>
     private StreamReader? OpenCache(string key)
