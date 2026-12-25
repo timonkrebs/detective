@@ -9,12 +9,14 @@ import { MatToolbarModule } from '@angular/material/toolbar';
 import { RouterModule } from '@angular/router';
 import { map, shareReplay } from 'rxjs/operators';
 
+import { StatusStore } from '../../data/status.store';
 import { ResizerComponent } from '../../ui/resizer/resizer.component';
 import { FilterTreeComponent } from '../filter-tree/filter-tree.component';
 
 @Component({
   selector: 'app-nav',
   templateUrl: './nav.component.html',
+  styleUrl: './nav.component.css',
   standalone: true,
   imports: [
     MatToolbarModule,
@@ -37,4 +39,6 @@ export class NavComponent {
 
   isHandset = toSignal(this.isHandset$);
   sidenavWidth = signal(350);
+
+  hiddenCoupling = inject(StatusStore).hiddenCoupling;
 }

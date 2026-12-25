@@ -254,8 +254,9 @@ MemoizR.
 existing Angular front end already speaks) and listens on **:3334** — the port
 `apps/frontend/proxy.conf.json` already targets. Both versions share the Angular app.
 Only its **Trend Analysis** page, which also leads to the X-Ray dialog, is not ported
-and says so. The app has no page for the hidden coupling, because the original backend
-does not offer that analysis.
+and says so. The page **Hidden Coupling**, on the other hand, appears only with this
+backend, because the original one does not offer that analysis. To see which parts of an
+API and its client belong together, enter `.cs .ts` as the filter there.
 
 ```bash
 # API only (analyzes the given repo); Swagger UI at http://localhost:3334/swagger

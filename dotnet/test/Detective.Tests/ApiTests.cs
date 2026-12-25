@@ -42,6 +42,14 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
     }
 
     [Fact]
+    public async Task The_status_offers_the_page_for_the_hidden_coupling()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+
+        Assert.Equal("""{"commits":"1","hiddenCoupling":true}""", (await Get("status", repo.Path)).GetRawText());
+    }
+
+    [Fact]
     public async Task Errors_have_a_message_the_app_can_show()
     {
         using var repo = TempGitRepo.WithTwoProjects();

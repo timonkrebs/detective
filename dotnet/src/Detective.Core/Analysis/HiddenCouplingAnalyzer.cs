@@ -10,6 +10,8 @@ namespace Detective.Core.Analysis;
 /// </summary>
 public static class HiddenCouplingAnalyzer
 {
+    // Whoever changes one of these limits: the help texts of the Angular app and the README name them, too.
+
     /// <summary>By chance, files change together once or twice, but hardly this often.</summary>
     public const int DefaultMinTogether = 5;
 

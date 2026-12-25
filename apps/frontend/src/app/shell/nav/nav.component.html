@@ -17,7 +17,7 @@
   </mat-sidenav>
 
   <mat-sidenav-content>
-    <mat-toolbar color="primary">
+    <mat-toolbar color="primary" class="menu">
       <button
         type="button"
         [attr.aria-label]="drawer.opened ? 'Hide filters' : 'Show filters'"
@@ -51,6 +51,15 @@
       >
         Change Coupling
       </button>
+      @if (hiddenCoupling()) {
+      <button
+        mat-button
+        routerLink="/hidden-coupling"
+        routerLinkActive="active"
+      >
+        Hidden Coupling
+      </button>
+      }
       <button mat-button routerLink="/trend-analysis" routerLinkActive="active">
         Trend Analysis
       </button>
