@@ -257,7 +257,7 @@ internal sealed class CSharpProject
     {
         path = PathUtils.ToPosix(path);
         if (path.StartsWith("$(MSBuild")) return Array.Empty<string>();
-        if (!path.Contains("$(")) return Resolve(Normalize(path.StartsWith('/') ? path : Combine(FolderOf(file), path)), imports);
+        if (!path.Contains("$(")) return Resolve(PathUtils.Normalize(path.StartsWith('/') ? path : Combine(FolderOf(file), path)), imports);
 
         // Mostly $([MSBuild]::GetPathOfFileAbove('Directory.Build.props', ...)) or a path that starts with $(RepoRoot).
         var name = Regex.Match(path, @"[\w.-]+\.(props|targets|projitems|proj)", RegexOptions.RightToLeft).Value;
@@ -288,7 +288,7 @@ internal sealed class CSharpProject
     /// <summary>The paths of an <c>Include</c> list, relative to the repository root.</summary>
     private IEnumerable<string> Items(string include) => Split(include).Select(PathUtils.ToPosix)
         // Relative paths start at the project, even in an imported file.
-        .Select(item => Normalize(item.StartsWith('/') ? item : Combine(Folder, item)));
+        .Select(item => PathUtils.Normalize(item.StartsWith('/') ? item : Combine(Folder, item)));
 
     private static IEnumerable<string> Resolve(string item, List<string> allPaths)
     {
@@ -331,17 +331,4 @@ internal sealed class CSharpProject
     private static string FolderOf(string path) => path[..Math.Max(path.LastIndexOf('/'), 0)];
 
     private static string Combine(string folder, string path) => folder.Length == 0 ? path : folder + "/" + path;
-
-    /// <summary>Resolves <c>.</c> and <c>..</c>; a path that leaves the repository keeps its leading <c>..</c>.</summary>
-    private static string Normalize(string path)
-    {
-        var parts = new List<string>();
-        foreach (var part in path.Split('/'))
-        {
-            if (part is "" or ".") continue;
-            if (part == ".." && parts.Count > 0 && parts[^1] != "..") parts.RemoveAt(parts.Count - 1);
-            else parts.Add(part);
-        }
-        return string.Join("/", parts);
-    }
 }

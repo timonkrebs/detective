@@ -2,13 +2,14 @@ using Detective.Core.Git;
 using Detective.Core.Infrastructure;
 using Detective.Core.Model;
 using Detective.Core.Roslyn;
+using Detective.Core.TypeScript;
 
 namespace Detective.Core.Analysis;
 
 /// <summary>
 /// Hotspots = change frequency × complexity. A complex file changed often is a
-/// higher risk for bugs. Port of <c>hotspot.ts</c>; complexity for <c>.cs</c>
-/// files is computed with Roslyn.
+/// higher risk for bugs. Port of <c>hotspot.ts</c>; complexity is known for C#
+/// and TypeScript.
 /// </summary>
 public sealed class HotspotAnalyzer
 {
@@ -148,7 +149,9 @@ public sealed class HotspotAnalyzer
                 return CSharpComplexityAnalyzer.CountLines(File.ReadAllText(filePath));
             if (filePath.EndsWith(".cs"))
                 return CSharpComplexityAnalyzer.CyclomaticComplexity(File.ReadAllText(filePath));
-            return 1; // McCabe is only meaningful for C#; treat others as neutral.
+            if (filePath.EndsWith(".ts"))
+                return TypeScriptComplexityAnalyzer.CyclomaticComplexity(File.ReadAllText(filePath));
+            return 1; // Nothing is known about other languages; treat them as neutral.
         }
         catch
         {

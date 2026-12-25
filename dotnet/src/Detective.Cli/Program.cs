@@ -134,7 +134,7 @@ internal sealed class CliOptions
     {
         Console.WriteLine(
             """
-            Detective .NET — forensic code analysis for .NET repositories.
+            Detective .NET — forensic code analysis for .NET and Angular repositories.
 
             Usage: detective [--path <dir>] [--analysis <name> | --check <branch>] [options]
 
@@ -196,7 +196,7 @@ internal sealed class ResultWriter
     {
         if (!Table("Coupling", "Coupling (static dependencies)", r)) return;
         for (var i = 0; i < r.Dimensions.Count; i++)
-            Console.WriteLine($"  {r.Dimensions[i],-40} files={r.FileCount[i],-4} cohesion={r.Cohesion[i]}%");
+            Console.WriteLine($"  {Pad(r.Dimensions[i], r.Dimensions)} files={r.FileCount[i],-4} cohesion={r.Cohesion[i]}%");
         Console.WriteLine();
         var pairs = r.Pairs();
         foreach (var (a, b, n) in pairs)
@@ -253,7 +253,7 @@ internal sealed class ResultWriter
             if (details.Changes.Count == 0) continue;
             var top = details.Changes.OrderByDescending(c => c.Value).Take(3)
                 .Select(c => $"{c.Key}={c.Value}");
-            Console.WriteLine($"  {module,-40} {string.Join("  ", top)}");
+            Console.WriteLine($"  {Pad(module, r.Modules.Keys)} {string.Join("  ", top)}");
         }
     }
 
@@ -274,6 +274,9 @@ internal sealed class ResultWriter
             Console.WriteLine($"  {m.CyclomaticComplexity,5}  {m.Lines,5}  {m.MethodCount,7}  {m.MaxNestingDepth,4}  {m.FilePath}");
         if (metrics.Count == 0) Console.WriteLine("  (no C# files)");
     }
+
+    /// <summary>Folders of an Angular application can have long names.</summary>
+    private static string Pad(string module, IEnumerable<string> modules) => module.PadRight(modules.Max(m => Math.Max(m.Length, 40)));
 }
 
 /// <summary>GitHub Actions shows messages in this format on the pull request, next to the file they are about.</summary>

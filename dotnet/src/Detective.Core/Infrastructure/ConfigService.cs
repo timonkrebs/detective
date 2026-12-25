@@ -7,8 +7,7 @@ namespace Detective.Core.Infrastructure;
 /// <summary>
 /// Loads (and, on first run, scaffolds) the configuration of a repository. The
 /// scopes default to the directories that contain a <c>.csproj</c> — i.e. the
-/// projects/modules — mirroring how the original tool inferred modules from an
-/// Nx/TypeScript workspace.
+/// projects/modules — and to the modules of Angular code.
 /// </summary>
 public static class ConfigService
 {
@@ -42,6 +41,7 @@ public static class ConfigService
             var config = Read(json, configPath);
             // A file under version control may hold just the rules: a list of modules would become outdated there.
             if (JsonNode.Parse(json, NodeOptions)?["scopes"] == null) config.Scopes = DetectScopes(repoPath);
+            if (config.Filter.Files.Count == 0) config.Filter.Files = DetectFiles(repoPath);
             config.Scopes.Sort(StringComparer.Ordinal);
             return config;
         }
@@ -74,14 +74,14 @@ public static class ConfigService
     private static Config CreateDefault(string repoPath)
     {
         // In a repository with Angular and .NET code both versions share the people, but not
-        // the modules: scopes and file filters of one make no sense for the other.
+        // the modules: the TypeScript version knows only those of one language.
         var shared = TryRead(Path.Combine(repoPath, TypeScriptConfig));
         return new Config
         {
             Scopes = DetectScopes(repoPath),
             Filter = new Filter
             {
-                Files = new List<string> { "**/*.cs", "!**/obj/**", "!**/bin/**" },
+                Files = DetectFiles(repoPath),
                 Logs = shared?.Filter.Logs ?? new List<string>(),
             },
             Teams = shared?.Teams ?? new Dictionary<string, List<string>>
@@ -96,6 +96,7 @@ public static class ConfigService
     /// <summary>
     /// Modules = folders containing a .csproj; <c>.</c> is the repository root. When there is none
     /// below the root, the top-level folders are the modules, and <c>.</c> has the files next to them.
+    /// Those of Angular code come on top.
     /// </summary>
     public static List<string> DetectScopes(string repoPath)
     {
@@ -104,6 +105,11 @@ public static class ConfigService
             scopes = SourceFiles.Find(repoPath, ".cs")
                 .Select(file => file.IndexOf('/') is > 0 and var end ? file[..end] : ".")
                 .ToHashSet();
-        return scopes.Order(StringComparer.Ordinal).ToList();
+        return scopes.Union(AngularModules.Find(repoPath)).Order(StringComparer.Ordinal).ToList();
     }
+
+    /// <summary>The file filter for the languages of the modules.</summary>
+    private static List<string> DetectFiles(string repoPath) => AngularModules.Find(repoPath).Count > 0
+        ? new List<string> { "**/*.cs", "**/*.ts", "!**/obj/**", "!**/bin/**", "!**/dist/**" }
+        : new List<string> { "**/*.cs", "!**/obj/**", "!**/bin/**" };
 }

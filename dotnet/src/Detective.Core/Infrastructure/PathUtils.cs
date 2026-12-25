@@ -20,6 +20,22 @@ public static class PathUtils
     /// <summary>Always-forward-slash path normalization, matching git log output.</summary>
     public static string ToPosix(string path) => path.Replace('\\', '/');
 
+    /// <summary>Resolves <c>.</c> and <c>..</c>; a path that leaves the repository keeps its leading <c>..</c>.</summary>
+    public static string Normalize(string path)
+    {
+        var parts = new List<string>();
+        foreach (var part in path.Split('/'))
+        {
+            if (part is "" or ".") continue;
+            if (part == ".." && parts.Count > 0 && parts[^1] != "..") parts.RemoveAt(parts.Count - 1);
+            else parts.Add(part);
+        }
+        return string.Join("/", parts);
+    }
+
+    /// <summary>A <c>.d.ts</c> only describes code, often that of a compiled library.</summary>
+    public static bool IsDeclaration(string path) => path.EndsWith(".d.ts", StringComparison.Ordinal);
+
     /// <summary>Parent folder of a posix path; "." when there is none (matches Node path.dirname).</summary>
     public static string Dirname(string path)
     {
