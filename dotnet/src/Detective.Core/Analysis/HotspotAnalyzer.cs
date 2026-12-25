@@ -130,7 +130,7 @@ public sealed class HotspotAnalyzer
     {
         if (string.IsNullOrEmpty(module)) return _ => true;
 
-        var folder = PathUtils.NormalizeFolder(module);
+        var folder = PathUtils.NormalizeFolder(PathUtils.ToPosix(module));
         var index = scopes.FindIndex(scope => PathUtils.NormalizeFolder(scope) == folder);
         if (index < 0) return file => file.StartsWith(folder, StringComparison.Ordinal);
 

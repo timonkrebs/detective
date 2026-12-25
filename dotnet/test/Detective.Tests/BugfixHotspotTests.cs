@@ -139,6 +139,7 @@ public class BugfixHotspotTests
     [InlineData("", "Api/Db/Order.cs Api/Order.cs Web/Page.cs")]
     [InlineData("Api", "Api/Db/Order.cs Api/Order.cs")]
     [InlineData("Api/Db", "Api/Db/Order.cs")]
+    [InlineData(@".\Api\Db\", "Api/Db/Order.cs")]
     [InlineData("Tests", "")]
     public void Only_files_in_a_module_count(string module, string expected)
     {
