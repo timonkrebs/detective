@@ -44,10 +44,11 @@ of these sees the build of a referenced project that fits. **Complexity** and th
 other code metrics count the code in every branch of `#if`.
 
 In TypeScript, a file uses what it imports, also behind an `index.ts` or a path of the
-`tsconfig.json`, and the components, directives and pipes in its Angular template. This
-needs neither Node nor installed packages. Nothing connects C# with TypeScript, so the
-static coupling stays within a language. Which parts of an API and its client belong
-together is what the change coupling and the hidden coupling show.
+`tsconfig.json`. A component also uses the components, directives and pipes in its Angular
+template that its `NgModule` or its own `imports` provide. This needs neither Node nor
+installed packages. Nothing connects C# with TypeScript, so the static coupling stays
+within a language. Which parts of an API and its client belong together is what the change
+coupling and the hidden coupling show.
 
 **Hidden coupling** often means that files repeat the same logic, and the compiler does
 not remind anyone who changes only one of them. Typical for an API and its client are a

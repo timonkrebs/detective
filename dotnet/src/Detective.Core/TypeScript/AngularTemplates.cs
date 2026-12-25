@@ -8,69 +8,103 @@ namespace Detective.Core.TypeScript;
 /// </summary>
 internal sealed partial class AngularTemplates
 {
-    /// <summary>One alternative of a selector, such as <c>button[appItem]</c>. Without a name, it stands for any element.</summary>
-    private sealed record Selector(string Text, string Name, List<(string Name, string? Value)> Attributes)
+    /// <summary>One alternative of a selector, such as <c>button[appItem]:not(.old)</c>.</summary>
+    private sealed class Selector
     {
-        public string Key => Name.Length > 0 ? Name : Attributes[0].Name;
+        /// <summary>Empty when it can be any element.</summary>
+        public string Element { get; set; } = string.Empty;
 
-        public bool IsMatch(string element, Dictionary<string, string> attributes) => (Name.Length == 0 || Name == element)
-            && Attributes.TrueForAll(a => attributes.TryGetValue(a.Name, out var value) && (a.Value == null || a.Value == value));
+        /// <summary>What the element has, with an empty value for any. That includes classes: <c>.old</c>.</summary>
+        public List<(string Name, string Value)> Attributes { get; } = new();
+
+        public List<Selector> Exceptions { get; } = new();
+
+        public string Key => Element.Length > 0 ? Element : Attributes.Select(attribute => attribute.Name).FirstOrDefault(string.Empty);
+
+        public bool IsMatch(string element, Dictionary<string, string> attributes) => (Element.Length == 0 || Element == element)
+            && Attributes.TrueForAll(a => attributes.TryGetValue(a.Name, out var value)
+                && (a.Value.Length == 0 || a.Value.Equals(value, StringComparison.OrdinalIgnoreCase)))
+            && !Exceptions.Exists(exception => exception.IsMatch(element, attributes));
     }
 
-    private readonly ILookup<string, (Selector Selector, string File)> _declared; // by the key
-    private readonly ILookup<string, string> _pipes;
+    private readonly ILookup<string, (Selector Selector, AngularClass Class)> _declared; // by the key
+    private readonly ILookup<string, AngularClass> _pipes;
 
-    /// <param name="selectors">The selectors of all components and directives.</param>
-    /// <param name="pipes">The names of all pipes.</param>
-    public AngularTemplates(IEnumerable<(string Selector, string File)> selectors, IEnumerable<(string Name, string File)> pipes)
+    public AngularTemplates(IReadOnlyCollection<AngularClass> classes)
     {
-        _declared = selectors
-            .SelectMany(declared => Parse(declared.Selector), (declared, selector) => (Selector: selector, declared.File))
+        _declared = classes.Where(declared => declared.Texts.ContainsKey("selector"))
+            .SelectMany(declared => Parse(declared.Texts["selector"]), (declared, selector) => (Selector: selector, Class: declared))
             .ToLookup(declared => declared.Selector.Key);
-        _pipes = pipes.ToLookup(pipe => pipe.Name, pipe => pipe.File);
+        _pipes = classes.Where(declared => declared.Texts.ContainsKey("name")).ToLookup(pipe => pipe.Texts["name"]);
     }
 
-    /// <param name="html">The template of a component in the <paramref name="file"/>.</param>
-    public IEnumerable<string> UsedFiles(string html, string file)
+    /// <param name="html">The template of a component.</param>
+    /// <param name="scope">What the component can use.</param>
+    public IEnumerable<string> UsedFiles(string html, IReadOnlySet<AngularClass> scope)
     {
         html = Comment().Replace(html, string.Empty);
-        foreach (Match tag in Tag().Matches(html))
-        {
-            var name = tag.Groups["name"].Value;
-            var attributes = tag.Groups["attribute"].Captures.Select(attribute => attribute.Value.Split('=', 2))
-                .DistinctBy(attribute => AttributeName(attribute[0]))
-                .ToDictionary(attribute => AttributeName(attribute[0]), attribute => attribute.ElementAtOrDefault(1)?.Trim().Trim('"', '\'') ?? string.Empty);
-            var declared = attributes.Keys.Prepend(name).SelectMany(key => _declared[key])
-                .Where(declared => declared.Selector.IsMatch(name, attributes))
-                .GroupBy(declared => declared.Selector.Text, declared => declared.File);
-            foreach (var used in declared.SelectMany(files => Closest(files, file))) yield return used;
-        }
+        foreach (var (element, attributes) in Tag().Matches(html).SelectMany(Elements))
+            foreach (var (selector, declared) in attributes.Keys.Append(element).Append(string.Empty).SelectMany(key => _declared[key]))
+                if (scope.Contains(declared) && selector.IsMatch(element, attributes)) yield return declared.File;
 
         // In plain text, any word can be behind a "|", but hardly one that is the name of a pipe.
         foreach (Match pipe in Pipe().Matches(html))
-            foreach (var used in Closest(_pipes[pipe.Groups[1].Value], file)) yield return used;
+            foreach (var declared in _pipes[pipe.Groups[1].Value].Where(scope.Contains)) yield return declared.File;
     }
 
-    /// <summary>Several applications in a repository can have an <c>app-header</c> each.</summary>
-    private static IEnumerable<string> Closest(IEnumerable<string> files, string file) =>
-        files.GroupBy(other => file.Split('/').Zip(other.Split('/')).TakeWhile(folders => folders.First == folders.Second).Count())
-            .MaxBy(group => group.Key) ?? Enumerable.Empty<string>();
+    /// <summary>What a tag stands for: <c>&lt;li *ngFor="let a of b"></c> is an <c>ng-template</c> with an <c>li</c> in it.</summary>
+    private static IEnumerable<(string Element, Dictionary<string, string> Attributes)> Elements(Match tag)
+    {
+        var attributes = new Dictionary<string, string>();
+        foreach (var attribute in tag.Groups["attribute"].Captures.Select(capture => AttributeParts().Match(capture.Value).Groups))
+        {
+            var (binding, name, value) = (attribute["binding"].Value, attribute["name"].Value, attribute["value"].Value.Trim('"', '\''));
+            if (binding == "*")
+            {
+                // Its parts are attributes as well: ngForOf, and ngForTrackBy for "let a of b; trackBy: c". Other words do no harm.
+                var parts = Word().Matches(value).Select(word => name + char.ToUpperInvariant(word.Value[0]) + word.Value[1..]);
+                yield return ("ng-template", parts.Append(name).Distinct().ToDictionary(part => part, _ => string.Empty));
+                continue;
+            }
 
-    /// <summary>The name without what binds it: <c>[value]</c>, <c>(click)</c>, <c>*ngIf</c>.</summary>
-    private static string AttributeName(string text) => text.TrimEnd().Trim('[', ']', '(', ')', '*');
+            if (binding.Length > 0 || value.Contains("{{")) value = string.Empty; // known only when the application runs
+            attributes[name] = value;
+            foreach (var word in name == "class" ? value.Split(null as char[], StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>())
+                attributes["." + word] = string.Empty;
+        }
+        yield return (tag.Groups["name"].Value, attributes);
+    }
 
-    private static IEnumerable<Selector> Parse(string selector) =>
-        from option in Exclusion().Replace(selector, string.Empty).Split(',')
-        let name = ElementName().Match(option.Trim()).Value
-        let attributes = (from attribute in Attribute().Matches(option)
-                          let value = attribute.Groups["value"]
-                          select (attribute.Groups["name"].Value, value.Success ? value.Value : null)).ToList()
-        where name.Length > 0 || attributes.Count > 0
-        select new Selector(option.Trim(), name, attributes);
+    /// <summary>Reads a selector like the compiler does. That knows only a part of CSS: the last element counts, also in <c>svg:rect</c>.</summary>
+    private static List<Selector> Parse(string text)
+    {
+        var selectors = new List<Selector> { new() };
+        var current = selectors[0];
+        foreach (var part in SelectorPart().Matches(text).Select(match => match.Groups))
+        {
+            if (part["or"].Success) selectors.Add(current = new Selector());
+            else if (part["not"].Success) selectors[^1].Exceptions.Add(current = new Selector());
+            else if (part["end"].Success) current = selectors[^1];
+            else if (part["element"].Success) current.Element = part["element"].Value;
+            else if (part["id"].Success) current.Attributes.Add(("id", part["id"].Value));
+            else current.Attributes.Add((part["name"].Value, part["value"].Value));
+        }
+        return selectors.Where(selector => selector.Key.Length > 0 || selector.Exceptions.Count > 0).ToList();
+    }
 
-    // A "<" in it would be another tag, for example after "@if (a<b)".
-    [GeneratedRegex("""<(?<name>[a-zA-Z][^\s/<>]*)(?>(?:\s+|/|(?<attribute>[^\s=/<>"']+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?))*)>""")]
+    // A "<" in it would be another tag, for example after "@if (a<b)". Brackets can have more: [class.data-[state=open]:shown].
+    [GeneratedRegex("""
+        <(?::?\w+:)?(?<name>[a-zA-Z][^\s/<>]*)
+        (?>(?:\s+|/|(?<attribute>(?:\[(?:[^\s\[\]"']|\[[^\s\]"']*\])+\]|[^\s=/<>"']+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?))*)>
+        """, RegexOptions.IgnorePatternWhitespace)]
     private static partial Regex Tag();
+
+    // Only the target of an event and the namespace in xlink:href are no part of the name.
+    [GeneratedRegex("""^(?:(?<binding>\[)\(?(?<name>.+?)\)?\]|(?<binding>[(*]?)(?:[^:=]*:)?(?<name>[^:=]+?)\)?)\s*(?:=\s*(?<value>.*))?$""", RegexOptions.Singleline)]
+    private static partial Regex AttributeParts();
+
+    [GeneratedRegex(@"[a-zA-Z]\w*")]
+    private static partial Regex Word();
 
     [GeneratedRegex("<!--.*?-->", RegexOptions.Singleline)]
     private static partial Regex Comment();
@@ -78,13 +112,6 @@ internal sealed partial class AngularTemplates
     [GeneratedRegex(@"(?<!\|)\|\s*([a-zA-Z]\w*)")]
     private static partial Regex Pipe();
 
-    [GeneratedRegex(@":not\([^)]*\)")]
-    private static partial Regex Exclusion();
-
-    // Does not know what "button.primary" or "svg:rect" stand for.
-    [GeneratedRegex(@"^[\w-]+(?=$|\[)")]
-    private static partial Regex ElementName();
-
-    [GeneratedRegex("""\[(?<name>[^\]=]+)(?:=["']?(?<value>[^\]"']*)["']?)?\]""")]
-    private static partial Regex Attribute();
+    [GeneratedRegex("""(?<not>:not\()|(?<end>\))|(?<or>,)|#(?<id>[-\w]+)|(?<name>\.[-\w]+)|(?<element>[-\w]+)|\[(?<name>[-.\w]+)(?:=["']?(?<value>[^\]"']*)["']?)?\]""")]
+    private static partial Regex SelectorPart();
 }

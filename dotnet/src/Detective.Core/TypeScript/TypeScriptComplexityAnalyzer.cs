@@ -10,7 +10,8 @@ public static class TypeScriptComplexityAnalyzer
     {
         var tokens = TypeScriptLexer.Tokenize(sourceCode);
         var positions = Enumerable.Range(0, tokens.Count).ToList();
-        var inTypes = positions.Where(i => tokens[i].Is("extends")).Select(i => FindConditionalType(tokens, i)).ToHashSet();
+        var inTypes = positions.Where(i => tokens[i].Is("extends") && !IsMember(tokens, i) && !IsAt(tokens, i + 1, ":"))
+            .Select(i => FindConditionalType(tokens, i)).ToHashSet();
         return 1 + positions.Count(i => IsDecision(tokens, i) && !inTypes.Contains(i));
     }
 
@@ -35,7 +36,7 @@ public static class TypeScriptComplexityAnalyzer
         if (i + 1 == tokens.Count) return false;
         var next = tokens[i + 1];
         if (next.Kind == TokenKind.Punctuation && next.Text is ":" or ")" or "," or "]" or ";" or "=" or "}") return false;
-        return !next.Is("(") || tokens[i].IsAfterSpace;
+        return !(next.Is("(") || next.Is("<")) || tokens[i].IsAfterSpace || next.IsAfterSpace;
     }
 
     /// <summary>The question mark in <c>T extends string ? A : B</c>. That is a type, not a branch in the code.</summary>
@@ -48,9 +49,9 @@ public static class TypeScriptComplexityAnalyzer
             var text = tokens[i].Text;
             if (depth == 0 && text == "?") return i;
             if (depth == 0 && text is ";" or "," or "=") return null;
-            if (depth == 0 && text == "{" && tokens[i - 1].Kind != TokenKind.Punctuation && i > extends + 1) return null; // class A extends B {
-            if (text is "(" or "[" or "{" or "<") depth++;
-            else if (text is ")" or "]" or "}" or ">" && --depth < 0) return null;
+            if (depth == 0 && text == "{" && i > extends + 1 && tokens[i - 1].Text is not ("|" or "&" or "=>" or "readonly" or "keyof")) return null; // class A extends B {
+            if (tokens[i].Opens || text == "<") depth++;
+            else if ((tokens[i].Closes || text == ">") && --depth < 0) return null;
         }
         return null;
     }

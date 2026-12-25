@@ -217,6 +217,10 @@ public class AngularTests
         repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "Web/src/app/admin", "to": "Web/src/app/orders" }] }""");
         repo.Write("Web/src/app/admin/new.component.ts", "@Component({ templateUrl: 'new.html' }) export class NewComponent { }");
         repo.Write("Web/src/app/admin/new.html", "<app-orders />"); // this alone breaks the rule
+        repo.Write("Web/src/app/app.module.ts", """
+            import { NewComponent } from './admin/new.component'; import { OrdersComponent } from './orders/orders.component';
+            @NgModule({ declarations: [NewComponent, OrdersComponent] }) export class AppModule { }
+            """);
         repo.Write("Api/OrderDto.cs", "record OrderDto(int Changed);");
 
         var result = new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).Check("HEAD");

@@ -2,9 +2,16 @@ namespace Detective.Core.TypeScript;
 
 internal enum TokenKind { Name, Punctuation, String, Template, Regex }
 
-/// <summary>A name also stands for a keyword or a number. Strings and templates come without their quotes.</summary>
-internal readonly record struct Token(TokenKind Kind, string Text, bool IsAfterSpace)
+/// <summary>
+/// A name also stands for a keyword or a number. Strings and templates come without their quotes.
+/// The code in a template is between a <c>${</c> and a <c>}</c>.
+/// </summary>
+internal readonly record struct Token(TokenKind Kind, string Text, bool IsAfterSpace, bool IsOnNewLine)
 {
+    public bool Opens => Kind == TokenKind.Punctuation && Text is "(" or "[" or "{" or TypeScriptLexer.CodeInTemplate;
+
+    public bool Closes => Kind == TokenKind.Punctuation && Text is ")" or "]" or "}";
+
     public bool Is(string text) => Kind is TokenKind.Name or TokenKind.Punctuation && Text == text;
 }
 
@@ -14,7 +21,7 @@ internal readonly record struct Token(TokenKind Kind, string Text, bool IsAfterS
 /// </summary>
 internal sealed class TypeScriptLexer
 {
-    private const string CodeInTemplate = "${";
+    public const string CodeInTemplate = "${";
     private const string Condition = "if (";
 
     // Longer ones first. All other operators can stay split into their characters.
@@ -22,7 +29,7 @@ internal sealed class TypeScriptLexer
 
     private static readonly HashSet<string> KeywordsBeforeValues = new()
     {
-        "return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await",
+        "return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await", "default",
     };
 
     private readonly string _code;
@@ -59,26 +66,38 @@ internal sealed class TypeScriptLexer
     {
         var end = _position + 1;
         // Ends with the line at the latest, so that a mistake does not affect the rest of the file.
-        while (end < _code.Length && _code[end] != quote && _code[end] != '\n') end += _code[end] == '\\' ? 2 : 1;
-        Add(TokenKind.String, end + 1, quotes: 1);
+        while (end < _code.Length && _code[end] != quote && _code[end] != '\n')
+        {
+            if (_code[end] != '\\') end++;
+            else end += string.CompareOrdinal(_code, end + 1, "\r\n", 0, 2) == 0 ? 3 : 2;
+        }
+        Add(TokenKind.String, end + 1, opening: 1, closing: 1);
     }
 
     /// <summary>Reads up to the end of the template or to the next <c>${</c>, whose code follows as normal tokens.</summary>
     private void ReadTemplate()
     {
-        if (_code[_position] == '}') _open.Pop();
-        var end = _position + 1;
+        var opening = 1;
+        if (_code[_position] == '}')
+        {
+            opening = 0;
+            _open.Pop();
+            Add(TokenKind.Punctuation, _position + 1);
+        }
+
+        var end = _position + opening;
         while (end < _code.Length && _code[end] != '`')
         {
             if (string.CompareOrdinal(_code, end, CodeInTemplate, 0, 2) == 0)
             {
                 _open.Push(CodeInTemplate);
-                Add(TokenKind.Template, end + 2, quotes: 2);
+                Add(TokenKind.Template, end, opening);
+                Add(TokenKind.Punctuation, end + CodeInTemplate.Length);
                 return;
             }
             end += _code[end] == '\\' ? 2 : 1;
         }
-        Add(TokenKind.Template, end + 1, quotes: 1);
+        Add(TokenKind.Template, end + 1, opening, closing: 1);
     }
 
     private void ReadPunctuation()
@@ -97,16 +116,16 @@ internal sealed class TypeScriptLexer
     /// <summary>A slash divides after a value; everywhere else it starts a regular expression.</summary>
     private bool IsValueExpected()
     {
-        if (_tokens.Count == 0) return true;
-        var last = _tokens[^1];
-        return last.Kind switch
+        var i = _tokens.Count - 1;
+        while (i >= 0 && _tokens[i].Is("!")) i--; // "a! / b", but "return !/b/"
+        if (i < 0) return true;
+        return _tokens[i].Kind switch
         {
-            TokenKind.Name => KeywordsBeforeValues.Contains(last.Text),
-            TokenKind.Punctuation => last.Text switch
+            TokenKind.Name => KeywordsBeforeValues.Contains(_tokens[i].Text) && (i == 0 || !_tokens[i - 1].Is(".")), // a.default
+            TokenKind.Punctuation => _tokens[i].Text switch
             {
                 ")" => _isAfterCondition,
                 "]" or "++" or "--" => false,
-                "!" => _tokens.Count < 2 || _tokens[^2] is { Kind: TokenKind.Punctuation, Text: not (")" or "]") }, // "a! / b"
                 _ => true,
             },
             _ => false,
@@ -127,12 +146,13 @@ internal sealed class TypeScriptLexer
         return null;
     }
 
-    private void Add(TokenKind kind, int end, int quotes = 0)
+    /// <param name="opening">The length of the quote at the start, which does not belong to the text.</param>
+    private void Add(TokenKind kind, int end, int opening = 0, int closing = 0)
     {
-        end = Math.Min(end, _code.Length);
-        var (start, length) = quotes == 0 ? (_position, end - _position) : (_position + 1, Math.Max(0, end - quotes - _position - 1));
-        _tokens.Add(new Token(kind, _code.Substring(start, length), IsAfterSpace: _position > _end));
-        _position = _end = end;
+        var start = _position + opening;
+        var text = _code[start..Math.Clamp(end - closing, start, _code.Length)];
+        _tokens.Add(new Token(kind, text, IsAfterSpace: _position > _end, IsOnNewLine: _code.IndexOf('\n', _end, _position - _end) >= 0));
+        _position = _end = Math.Min(end, _code.Length);
     }
 
     private bool IsAt(string text) => string.CompareOrdinal(_code, _position, text, 0, text.Length) == 0;

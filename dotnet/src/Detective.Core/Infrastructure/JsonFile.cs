@@ -26,6 +26,8 @@ internal static class JsonFile
     public static IEnumerable<JsonProperty> Properties(this JsonElement? json) =>
         json is { ValueKind: JsonValueKind.Object } value ? value.EnumerateObject() : Enumerable.Empty<JsonProperty>();
 
-    public static IEnumerable<JsonElement> Items(this JsonElement? json) =>
-        json is { ValueKind: JsonValueKind.Array } value ? value.EnumerateArray() : Enumerable.Empty<JsonElement>();
+    /// <summary>A list of texts, for which many files also accept a single one.</summary>
+    public static IEnumerable<string> Texts(this JsonElement? json) =>
+        (json is { ValueKind: JsonValueKind.Array } list ? list.EnumerateArray().Select(item => ((JsonElement?)item).Text()) : new[] { json.Text() })
+            .OfType<string>();
 }
