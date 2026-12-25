@@ -111,6 +111,7 @@ public class GitLogParserTests
     [InlineData(1, 1)]
     [InlineData(0, 2)]
     [InlineData(null, 2)]
+    [InlineData(int.MaxValue, 2)]
     public void Honors_month_limit(int? limit, int expected)
     {
         var log = Log(

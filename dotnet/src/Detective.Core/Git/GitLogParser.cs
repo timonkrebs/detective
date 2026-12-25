@@ -28,7 +28,7 @@ public static class GitLogParser
             options.Filter?.Files is { Count: > 0 } f ? f : new List<string> { "**/*.cs" });
         var logExcludes = options.Filter?.Logs ?? new List<string>();
         var dateLimit = options.Limits.LimitMonths is int months and > 0
-            ? DateTimeOffset.Now.AddMonths(-months)
+            ? DateTimeOffset.Now.AddMonths(-Math.Min(months, 12_000)) // there are no dates before the year 1
             : DateTimeOffset.UnixEpoch;
 
         var commits = ReadCommits(log);
