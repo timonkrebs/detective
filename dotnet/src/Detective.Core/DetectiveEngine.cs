@@ -3,12 +3,13 @@ using Detective.Core.Git;
 using Detective.Core.Infrastructure;
 using Detective.Core.Model;
 using Detective.Core.Roslyn;
+using Detective.Core.TypeScript;
 
 namespace Detective.Core;
 
 /// <summary>
 /// High-level facade over the analysis engine. Owns the config file, the git log
-/// cache and the (lazily built) Roslyn dependency map, and exposes one method
+/// cache and the (lazily built) dependency map, and exposes one method
 /// per analysis. This is what both the CLI and the WPF view models call.
 /// </summary>
 public sealed class DetectiveEngine
@@ -134,7 +135,7 @@ public sealed class DetectiveEngine
             string Now(string file) => changes.Files.GetValueOrDefault(file, file);
 
             // All files, because the filter may have changed, too. What was there before is not new.
-            return rules.FindViolations(RoslynDependencyAnalyzer.BuildDeps(folder, new[] { "**/*.cs" }))
+            return rules.FindViolations(BuildDeps(folder, new[] { "**/*.cs", "**/*.ts" }))
                 .Select(v => (Now(v.File), Now(v.UsedFile)))
                 .ToHashSet();
         }
@@ -148,7 +149,7 @@ public sealed class DetectiveEngine
     /// <summary>Roslyn x-ray over every analyzed C# file in the working tree.</summary>
     public List<CodeMetrics> CodeMetrics()
     {
-        var filter = new GlobMatcher(AnalyzedFiles(Config));
+        var filter = new GlobMatcher(Config.Filter.Files);
         var metrics = new List<CodeMetrics>();
         foreach (var file in SourceFiles.Find(RepoPath, ".cs").Where(filter.IsMatch))
         {
@@ -162,15 +163,17 @@ public sealed class DetectiveEngine
     /// <summary>Expensive, therefore kept until the file filter changes.</summary>
     private Dictionary<string, List<string>> Deps(Config config)
     {
-        var globs = AnalyzedFiles(config);
-        var files = string.Join('\n', globs);
+        var files = string.Join('\n', config.Filter.Files);
         lock (_depsLock)
         {
-            if (_deps?.Files != files) _deps = (files, RoslynDependencyAnalyzer.BuildDeps(RepoPath, globs));
+            if (_deps?.Files != files) _deps = (files, BuildDeps(RepoPath, config.Filter.Files));
             return _deps.Value.Map;
         }
     }
 
-    private static List<string> AnalyzedFiles(Config config) =>
-        config.Filter.Files is { Count: > 0 } files ? files : new List<string> { "**/*.cs" };
+    /// <summary>The languages know nothing of each other: an API and the code that calls it have no dependency.</summary>
+    private static Dictionary<string, List<string>> BuildDeps(string repoPath, IReadOnlyCollection<string> files) =>
+        RoslynDependencyAnalyzer.BuildDeps(repoPath, files)
+            .Concat(TypeScriptDependencyAnalyzer.BuildDeps(repoPath, files))
+            .ToDictionary(StringComparer.Ordinal);
 }

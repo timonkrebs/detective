@@ -19,7 +19,7 @@ public static class HiddenCouplingAnalyzer
     /// <summary>Commits that change more files, such as a new code style, say nothing about any two of them.</summary>
     internal const int MaxFilesPerCommit = 30;
 
-    /// <param name="deps">The files each C# file uses.</param>
+    /// <param name="deps">The files each analyzed file uses.</param>
     public static List<HiddenCoupling> Calc(
         string log, Dictionary<string, List<string>> deps, Config config, int minTogether, Limits limits)
     {
@@ -29,7 +29,7 @@ public static class HiddenCouplingAnalyzer
         GitLogParser.Parse(log, entry =>
         {
             if (entry.Body.Count > MaxFilesPerCommit) return;
-            // Leaves out deleted files, and those in other languages: nothing is known about what they use.
+            // Leaves out deleted files, and those in languages without analysis: nothing is known about what they use.
             var files = entry.Body.Select(change => change.Path).Where(deps.ContainsKey)
                 .Distinct().Order(StringComparer.Ordinal).ToList();
 

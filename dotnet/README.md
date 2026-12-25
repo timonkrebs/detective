@@ -2,12 +2,13 @@
 
 A .NET rewrite of [Detective](../README.md) — forensic code analysis at the
 architectural level — that **runs on .NET**, **analyzes .NET/C# codebases** (via
-Roslyn), and is presented as a **WPF** desktop app whose reactive state is built
-on [MemoizR](https://github.com/timonkrebs/MemoizR).
+Roslyn) **together with their Angular clients**, and is presented as a **WPF**
+desktop app whose reactive state is built on
+[MemoizR](https://github.com/timonkrebs/MemoizR).
 
 Where the original analyzes TypeScript/Angular workspaces and renders in Angular
-with `@ngrx/signals`, this port analyzes C# projects and renders in WPF with
-MemoizR signals and memos.
+with `@ngrx/signals`, this port analyzes C# projects and Angular code and renders in
+WPF with MemoizR signals and memos.
 
 ## What it does
 
@@ -16,12 +17,12 @@ Roslyn code x-ray):
 
 | Analysis | Question it answers | Source |
 | --- | --- | --- |
-| **Coupling** | Which modules depend on each other (statically)? | types and members used, resolved by Roslyn |
+| **Coupling** | Which modules depend on each other (statically)? | C#: types and members used, resolved by Roslyn; Angular: imports and templates |
 | **Change coupling** | Which modules keep changing *together*? | `git log --numstat` |
 | **Hidden coupling** | Which files keep changing together although neither uses the other? | both of the above |
-| **Hotspots** | Which files are complex *and* churn a lot? | git churn × Roslyn McCabe |
+| **Hotspots** | Which files are complex *and* churn a lot? | git churn × McCabe |
 | **Team alignment** | Do team boundaries match module boundaries? | `git log` authors + teams |
-| **Code x-ray** | Per-file complexity, nesting, method/type counts | Roslyn |
+| **Code x-ray** | Per-file complexity, nesting, method/type counts (C# only) | Roslyn |
 
 For a .NET repository, **modules ("scopes") are auto-detected as the directories
 that contain a `.csproj`** — the natural unit of modularity in .NET — mirroring
@@ -30,7 +31,11 @@ or with a single one in the root folder, they are the top-level folders. A file
 belongs to the module in the closest folder above it; the module `.` holds what is
 in no other one.
 
-**Coupling** follows the project files and what they import from the repository, such
+In **Angular code**, each project of an Angular or Nx workspace is a module, and so is each
+folder in its `src/app`. Folders that only group others, such as `features` or `pages`, are
+not: there, the folders one level below are the modules.
+
+For C#, **coupling** follows the project files and what they import from the repository, such
 as shared projects or `Directory.Build.props`: a project sees only the projects it
 references, and files it does not compile, for example because of
 `<Compile Remove="…" />`, do not count. Code under `#if` counts when any of the
@@ -38,23 +43,37 @@ project's target frameworks or build configurations compiles it. As in MSBuild, 
 of these sees the build of a referenced project that fits. **Complexity** and the
 other code metrics count the code in every branch of `#if`.
 
+In TypeScript, a file uses what it imports, also behind an `index.ts` or a path of the
+`tsconfig.json`. A component also uses the components, directives and pipes in its Angular
+template that its `NgModule` or its own `imports` provide. This needs neither Node nor
+installed packages. Nothing connects C# with TypeScript, so the static coupling stays
+within a language. Which parts of an API and its client belong together is what the change
+coupling and the hidden coupling show.
+
 **Hidden coupling** often means that files repeat the same logic, and the compiler does
-not remind anyone who changes only one of them. A pair of C# files counts when at least
-5 commits (adjustable) changed both, and these make up at least 20% of all commits that
-changed one or the other. Commits with more than 30 C# files say little about any two of
-them and do not count.
+not remind anyone who changes only one of them. Typical for an API and its client are a
+DTO in C# and its counterpart in TypeScript. A pair of files counts when at least 5
+commits (adjustable) changed both, and these make up at least 20% of all commits that
+changed one or the other. Commits with more than 30 analyzed files say little about any
+two of them and do not count.
 
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that
 holds Angular **and** .NET code. The first run creates `config.json` there and takes
 over the teams, aliases and log filters of an existing `.detective/config.json`.
 
+By default, `.cs` files are analyzed and, if there is Angular code, `.ts` files. Others,
+such as templates (`**/*.html`), can be added to `filter.files` in the configuration and
+then count for everything that is based on the git history, except for the hidden coupling.
+A `config.json` that already exists keeps its modules and files. To add Angular code to it,
+remove the entries `scopes` and `filter.files`: they are detected as long as they are missing.
+
 ## Solution layout
 
 ```
 dotnet/
   src/
-    Detective.Core/        net10.0          Analysis engine (git + Roslyn). No UI deps.
+    Detective.Core/        net10.0          Analysis engine (git, Roslyn, TypeScript). No UI deps.
     Detective.ViewModels/  net10.0          Reactive store built on MemoizR.
     Detective.Api/         net10.0          ASP.NET Core Web API + Angular host.
     Detective.Cli/         net10.0          Console runner (great for CI / headless).
@@ -171,9 +190,8 @@ $ dotnet run --project src/Detective.Cli -- --path /path/to/repo --check origin/
 changed, too. There must have been 5 or more of them, and a merged pull request counts as
 one change. This is only a hint; it never makes the check fail. The limits are strict to
 keep hints rare: in the history of MemoizR, every 14th change to C# code would have gotten
-one. In return, only the most obvious cases are found. For hints about other languages, for
-example in a repository with Angular and .NET code, add their files to `filter.files` in
-the configuration.
+one. In return, only the most obvious cases are found. Hints work across languages, for
+example when someone changes an API and forgets its Angular client.
 
 **Forbidden dependencies** break one of the rules in `.detective/dotnet/config.json`. If
 there are new ones, the exit code is 2. Older ones are only counted, so a rule can be
@@ -193,8 +211,9 @@ These rules say that the core knows neither the API nor the web project, that pl
 use each other, and that only the data project uses its internals: `*` stands for any
 folder, and `!` for everything outside of one. A rule covers all subfolders, and a folder
 may always use itself. Rules also work within a project, where the compiler does not
-separate anything. A rule that cannot have any effect, for example because of a typo, is
-reported as an error.
+separate anything, and for the folders of an Angular application. A rule that cannot have
+any effect, for example because of a typo or between C# and TypeScript, is reported as an
+error.
 
 In GitHub Actions, the results appear in the pull request, as warnings and errors on the
 changed files:
@@ -232,7 +251,7 @@ MemoizR.
 
 `Detective.Api` exposes the engine over HTTP (the same `/api/*` contract the
 existing Angular front end already speaks) and listens on **:3334** — the port
-`apps/frontend/proxy.conf.json` already targets. The Angular app needs no changes.
+`apps/frontend/proxy.conf.json` already targets. Both versions share the Angular app.
 Only its **Trend Analysis** page, which also leads to the X-Ray dialog, is not ported
 and says so. The app has no page for the hidden coupling, because the original backend
 does not offer that analysis.

@@ -5,8 +5,8 @@ namespace Detective.Core.Model;
 
 /// <summary>
 /// Persisted analysis configuration (<c>.detective/dotnet/config.json</c>). Mirrors
-/// the original TypeScript <c>Config</c> type. For .NET projects the <see cref="Scopes"/>
-/// are typically the directories that contain a <c>.csproj</c> (i.e. the modules).
+/// the original TypeScript <c>Config</c> type. The <see cref="Scopes"/> are typically the
+/// directories that contain a <c>.csproj</c> and the modules of an Angular application.
 /// </summary>
 public sealed class Config
 {

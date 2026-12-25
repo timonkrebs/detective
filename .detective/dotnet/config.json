@@ -1,7 +1,7 @@
 {
   "forbidden": [
     { "from": "dotnet/src/Detective.Core/Model", "to": "dotnet/src/Detective.Core" },
-    { "from": "dotnet/src/Detective.Core/{Git,Infrastructure,Roslyn}", "to": "dotnet/src/Detective.Core/Analysis" },
-    { "from": "dotnet/src/Detective.{Api,Cli,ViewModels,Wpf}", "to": "dotnet/src/Detective.Core/{Git,Infrastructure,Roslyn}" }
+    { "from": "dotnet/src/Detective.Core/{Git,Infrastructure,Roslyn,TypeScript}", "to": "dotnet/src/Detective.Core/Analysis" },
+    { "from": "dotnet/src/Detective.{Api,Cli,ViewModels,Wpf}", "to": "dotnet/src/Detective.Core/{Git,Infrastructure,Roslyn,TypeScript}" }
   ]
 }

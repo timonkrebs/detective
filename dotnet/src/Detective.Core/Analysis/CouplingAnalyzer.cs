@@ -5,8 +5,8 @@ namespace Detective.Core.Analysis;
 
 /// <summary>
 /// Static (dependency based) coupling between modules, plus per-module cohesion.
-/// Port of <c>coupling.ts</c> + <c>module-info.ts</c>, fed by the Roslyn
-/// dependency map instead of Sheriff.
+/// Port of <c>coupling.ts</c> + <c>module-info.ts</c>, fed by the engine's
+/// own dependency map instead of Sheriff.
 /// </summary>
 public static class CouplingAnalyzer
 {

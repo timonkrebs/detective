@@ -3,7 +3,7 @@ namespace Detective.Core.Model;
 /// <summary>Complexity metric used when scoring hotspots.</summary>
 public enum ComplexityMetric
 {
-    /// <summary>McCabe cyclomatic complexity (computed with Roslyn for C#).</summary>
+    /// <summary>McCabe cyclomatic complexity of C# and TypeScript.</summary>
     McCabe,
     /// <summary>Raw line count.</summary>
     Length

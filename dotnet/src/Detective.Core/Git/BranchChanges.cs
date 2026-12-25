@@ -18,6 +18,7 @@ internal sealed class BranchChanges
         Base = FindBase(target);
         foreach (var file in GitLogParser.ParseDiff(Git("diff", "-z", "--find-renames", "--numstat", Base)))
             Files[file.OldPath ?? file.Path] = file.Path;
+        FollowFolders();
     }
 
     /// <summary>True when the clone does not hold the whole history.</summary>
@@ -42,6 +43,34 @@ internal sealed class BranchChanges
         var noLargeFiles = ("GIT_LFS_SKIP_SMUDGE", "1");
         ProcessRunner.Git(_repoPath, new[] { "read-tree", Base }, index);
         ProcessRunner.Git(_repoPath, new[] { "checkout-index", "--all", $"--prefix={PathUtils.ToPosix(folder)}/" }, index, noLargeFiles);
+    }
+
+    /// <summary>
+    /// Git recognizes a renamed file by its content. The single line of an <c>index.ts</c> is not enough
+    /// for that when it changes as well, but the file moves along with the others in its folder.
+    /// </summary>
+    private void FollowFolders()
+    {
+        var moved = Files.Where(file => file.Key != file.Value).Select(MovedFolder).GroupBy(folder => folder.From, folder => folder.To)
+            .ToDictionary(folders => folders.Key, folders => folders.GroupBy(to => to).MaxBy(group => group.Count())!.Key);
+        foreach (var file in Files.Keys.Where(file => !Exists(file)).ToList())
+        {
+            var from = PathUtils.Dirname(file);
+            while (from != "." && !moved.ContainsKey(from)) from = PathUtils.Dirname(from);
+            if (!moved.TryGetValue(from, out var to) || Files[file].StartsWith(to + "/", StringComparison.Ordinal)) continue;
+            if (PathUtils.Normalize(to + "/" + file[(from == "." ? 0 : from.Length)..]) is var now && Exists(now)) Files[file] = now;
+        }
+
+        bool Exists(string file) => File.Exists(Path.Combine(_repoPath, file));
+    }
+
+    /// <summary>For <c>libs/orders/src/order.ts</c> that is now <c>libs/sales/src/sale.ts</c>, the folder <c>libs/orders</c> has moved.</summary>
+    private static (string From, string To) MovedFolder(KeyValuePair<string, string> file)
+    {
+        var (from, to) = (PathUtils.Dirname(file.Key), PathUtils.Dirname(file.Value));
+        while (from != "." && Path.GetFileName(from) == Path.GetFileName(to))
+            (from, to) = (PathUtils.Dirname(from), PathUtils.Dirname(to));
+        return (from, to);
     }
 
     private string FindBase(string target)

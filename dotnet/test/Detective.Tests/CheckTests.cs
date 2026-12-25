@@ -122,13 +122,25 @@ public class CheckTests
     [InlineData("a -> B", "no analyzed file is in 'a'.")]
     [InlineData("!A -> !B", "one side must name a folder.")]
     [InlineData(". -> !B", "one side must name a folder.")]
+    [InlineData("A -> Web", "nothing connects the languages of the two sides.")]
     public void A_rule_without_effect_is_reported(string rule, string reason)
     {
         using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write("Web/package.json", """{ "dependencies": { "@angular/core": "^20.0.0" } }""");
+        repo.Write("Web/src/main.ts", "");
 
         var error = Assert.Throws<InvalidDataException>(() => Check(repo, "HEAD", rule));
 
         Assert.Equal($"The rule '{rule}' has no effect: {reason}", error.Message);
+    }
+
+    [Fact]
+    public void One_side_of_a_rule_can_be_the_whole_repository()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+
+        Assert.Equal(1, Check(repo, "HEAD", "!B -> B").Rules);
+        Assert.Equal(1, Check(repo, "HEAD", "A -> .").Rules);
     }
 
     [Fact]
