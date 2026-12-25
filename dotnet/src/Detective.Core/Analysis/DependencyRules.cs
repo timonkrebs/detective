@@ -24,6 +24,9 @@ public sealed class DependencyRules
                     throw new InvalidDataException($"The rule '{rule}' has no effect: no analyzed file is in '{name}'.");
             if (from.IsRepository && to.IsRepository)
                 throw new InvalidDataException($"The rule '{rule}' has no effect: one side must name a folder.");
+            if (!files.GroupBy(Path.GetExtension, StringComparer.OrdinalIgnoreCase)
+                    .Any(language => language.Any(file => from.Around(file) != null) && language.Any(file => to.Around(file) != null)))
+                throw new InvalidDataException($"The rule '{rule}' has no effect: nothing connects the languages of the two sides.");
         }
     }
 

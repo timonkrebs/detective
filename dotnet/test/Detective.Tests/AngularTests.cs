@@ -231,6 +231,53 @@ public class AngularTests
         Assert.Equal(new MissingFile("Web/src/app/orders/order.ts", "Api/OrderDto.cs", 6, 6), Assert.Single(result.MissingFiles));
     }
 
+    /// <summary>Its single line changes when the component gets another name. Git takes that for a new file.</summary>
+    [Fact]
+    public void A_renamed_index_still_is_the_same_file()
+    {
+        const string component = """
+            @Component({ selector: 'app-orders', templateUrl: './orders.component.html' })
+            export class OrdersComponent {
+              private http = inject(HttpClient);
+              items: Item[] = [];
+              load() {
+                this.http.get<Item[]>('/api/items').subscribe(items => this.items = items);
+              }
+            }
+            """;
+        const string client = "import { OrdersComponent } from '@libs/orders';\nexport class Client {\n  a = 1;\n  b = 2;\n  c = 3;\n  orders?: OrdersComponent;\n}";
+        const string config = """{ "forbidden": [{ "from": "apps", "to": "libs/orders" }] }""";
+        using var repo = new TempGitRepo();
+        repo.Write("package.json", Package);
+        repo.Write("tsconfig.json", """{ "compilerOptions": { "paths": { "@libs/*": ["./libs/*/src"] } } }""");
+        repo.Write("apps/client.ts", client);
+        repo.Write("libs/orders/src/lib/orders.component.ts", component);
+        repo.Write("libs/orders/src/index.ts", "export * from './lib/orders.component';");
+        repo.Write("libs/other/src/lib/old.ts", "export const old = 1;");
+        repo.Write(".detective/dotnet/config.json", config);
+        for (var i = 0; i < 5; i++)
+        {
+            repo.Write("libs/orders/src/index.ts", $"export * from './lib/orders.component'; // {i}");
+            repo.Write("libs/other/src/together.ts", $"export const together = {i};");
+            repo.Commit("before");
+        }
+        repo.Git("branch", "base");
+
+        repo.Git("mv", "libs/orders", "libs/sales");
+        repo.Git("mv", "libs/sales/src/lib/orders.component.ts", "libs/sales/src/lib/sales.component.ts");
+        repo.Write("libs/sales/src/lib/sales.component.ts", component.Replace("OrdersComponent", "SalesComponent"));
+        repo.Write("libs/sales/src/lib/orders.component.ts", "export const other = 1;"); // now has the old name
+        repo.Write("libs/sales/src/index.ts", "export * from './lib/sales.component';");
+        repo.Write("apps/client.ts", client.Replace("orders'", "sales'").Replace("OrdersComponent", "SalesComponent"));
+        repo.Write(".detective/dotnet/config.json", config.Replace("orders", "sales"));
+        repo.Commit("rename");
+        var result = new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).Check("base");
+
+        Assert.Empty(result.NewViolations);
+        Assert.Equal(new[] { "libs/sales/src/index.ts", "libs/sales/src/lib/sales.component.ts" }, result.OldViolations.Select(v => v.UsedFile));
+        Assert.Equal(new MissingFile("libs/other/src/together.ts", "libs/sales/src/index.ts", 5, 5), Assert.Single(result.MissingFiles));
+    }
+
     private static TempGitRepo WithApiAndClient()
     {
         var repo = new TempGitRepo();
