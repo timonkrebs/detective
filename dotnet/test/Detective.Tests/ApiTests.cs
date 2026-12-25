@@ -19,12 +19,14 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
         var folders = await Get("folders", repo.Path);
         Assert.Equal(new[] { "A", "B" }, folders.EnumerateArray().Select(f => f.GetProperty("path").GetString()));
         Assert.Equal(new[] { "A", "B" }, Strings(await Get("coupling", repo.Path), "dimensions"));
+        Assert.Single((await Get("hidden-coupling", repo.Path, "&minTogether=1")).EnumerateArray());
 
         // The folder tree sends the whole config back, including the "focus" only the app knows.
         var response = await _client.PostAsJsonAsync(Url("config", repo.Path), new { scopes = new[] { "B" }, focus = "B" });
         response.EnsureSuccessStatusCode();
 
         Assert.Equal(new[] { "B" }, Strings(await Get("coupling", repo.Path), "dimensions"));
+        Assert.Empty((await Get("hidden-coupling", repo.Path, "&minTogether=1")).EnumerateArray());
         Assert.Equal("B", (await Get("config", repo.Path)).GetProperty("focus").GetString());
     }
 
@@ -35,8 +37,7 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
 
         Assert.Empty((await Get("hidden-coupling", repo.Path)).EnumerateArray());
 
-        var pairs = await _client.GetFromJsonAsync<JsonElement>(Url("hidden-coupling", repo.Path) + "&minTogether=1");
-        var pair = Assert.Single(pairs.EnumerateArray());
+        var pair = Assert.Single((await Get("hidden-coupling", repo.Path, "&minTogether=1")).EnumerateArray());
         Assert.Equal("""{"fileA":"A/One.cs","fileB":"B/Two.cs","together":1,"commits":1,"percent":100}""", pair.GetRawText());
     }
 
@@ -94,7 +95,8 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
 
     private static string Url(string route, string repo) => $"/api/{route}?path={Uri.EscapeDataString(repo)}";
 
-    private Task<JsonElement> Get(string route, string repo) => _client.GetFromJsonAsync<JsonElement>(Url(route, repo));
+    private Task<JsonElement> Get(string route, string repo, string parameters = "") =>
+        _client.GetFromJsonAsync<JsonElement>(Url(route, repo) + parameters);
 
     private static async Task<string?> MessageOf(HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("message").GetString();

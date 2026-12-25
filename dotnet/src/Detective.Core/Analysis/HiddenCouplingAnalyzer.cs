@@ -23,6 +23,7 @@ public static class HiddenCouplingAnalyzer
     public static List<HiddenCoupling> Calc(
         string log, Dictionary<string, List<string>> deps, Config config, int minTogether, Limits limits)
     {
+        var modules = new ModuleMap(config.Scopes);
         var commits = new Dictionary<string, int>();
         var together = new Dictionary<(string A, string B), int>();
 
@@ -30,7 +31,8 @@ public static class HiddenCouplingAnalyzer
         {
             if (entry.Body.Count > MaxFilesPerCommit) return;
             // Leaves out deleted files, and those in languages without analysis: nothing is known about what they use.
-            var files = entry.Body.Select(change => change.Path).Where(deps.ContainsKey)
+            var files = entry.Body.Select(change => change.Path)
+                .Where(file => deps.ContainsKey(file) && modules.IndexOf(file) >= 0)
                 .Distinct().Order(StringComparer.Ordinal).ToList();
 
             for (var i = 0; i < files.Count; i++)

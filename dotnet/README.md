@@ -55,7 +55,7 @@ not remind anyone who changes only one of them. Typical for an API and its clien
 DTO in C# and its counterpart in TypeScript. A pair of files counts when at least 5
 commits (adjustable) changed both, and these make up at least 20% of all commits that
 changed one or the other. Commits with more than 30 analyzed files say little about any
-two of them and do not count.
+two of them and do not count. Both files must be in a module.
 
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that
@@ -65,8 +65,9 @@ over the teams, aliases and log filters of an existing `.detective/config.json`.
 By default, `.cs` files are analyzed and, if there is Angular code, `.ts` files. Others,
 such as templates (`**/*.html`), can be added to `filter.files` in the configuration and
 then count for everything that is based on the git history, except for the hidden coupling.
-A `config.json` that already exists keeps its modules and files. To add Angular code to it,
-remove the entries `scopes` and `filter.files`: they are detected as long as they are missing.
+A `config.json` that already exists keeps its modules and files. To add new projects to it,
+remove the entry `scopes`, and for Angular code `filter.files` as well: they are detected as
+long as they are missing.
 
 ## Solution layout
 
