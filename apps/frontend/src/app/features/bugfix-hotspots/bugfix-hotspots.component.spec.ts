@@ -221,7 +221,7 @@ function file(fileName: string, commits: number, fixes: number): BugfixHotspot {
     fileName,
     commits,
     fixes: Array.from({ length: fixes }, (_, i) => ({
-      date: `2026-05-${20 - i}T12:00:00+02:00`,
+      date: `2026-05-${20 - i}T12:00:00`,
       message: `Fix ${i + 1}`,
     })),
     percent: Math.round((100 * fixes) / commits),

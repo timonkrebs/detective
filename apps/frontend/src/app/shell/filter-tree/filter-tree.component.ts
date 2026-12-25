@@ -76,7 +76,6 @@ export class FilterTreeComponent implements OnInit {
       this.outer.clear();
       this.rememberOuter();
       this.expandChecked(this.dataSource.data);
-      removeFocus();
     });
   }
 
