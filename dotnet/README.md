@@ -251,7 +251,7 @@ MemoizR.
 
 `Detective.Api` exposes the engine over HTTP (the same `/api/*` contract the
 existing Angular front end already speaks) and listens on **:3334** — the port
-`apps/frontend/proxy.conf.json` already targets. The Angular app needs no changes.
+`apps/frontend/proxy.conf.json` already targets. Both versions share the Angular app.
 Only its **Trend Analysis** page, which also leads to the X-Ray dialog, is not ported
 and says so. The app has no page for the hidden coupling, because the original backend
 does not offer that analysis.

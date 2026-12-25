@@ -52,6 +52,11 @@ export class FilterTreeComponent implements OnInit {
   selected = new Set<string>();
   folders: Folder[] = [];
 
+  // Selected folders with other ones in them. The .NET version finds such
+  // modules: an Angular application and its folders. The others stay selected
+  // when someone switches one of them off and on again.
+  private outer = new Set<string>();
+
   childrenAccessor = ({ folders }: Folder) => of(folders);
   hasChild = (_: number, { folders }: Folder) => !!folders?.length;
 
@@ -68,6 +73,8 @@ export class FilterTreeComponent implements OnInit {
       this.folders = folders;
       this.selected.clear();
       this.config.scopes.forEach((scope) => this.selected.add(scope));
+      this.outer.clear();
+      this.rememberOuter();
       this.expandChecked(this.dataSource.data);
       removeFocus();
     });
@@ -142,17 +149,19 @@ export class FilterTreeComponent implements OnInit {
 
   onCheckChange(folder: Folder, $event: MatCheckboxChange) {
     if ($event.checked) {
+      this.deselectParents(folder);
+      if (!this.outer.has(folder.path)) {
+        this.deselectSubtree(folder.folders);
+      }
       this.selected.add(folder.path);
     } else {
       this.selected.delete(folder.path);
     }
-
-    this.deselectParents(folder);
-    this.deselectSubtree(folder.folders);
     this.updateConfig();
   }
 
   private updateConfig() {
+    this.rememberOuter();
     this.config.scopes = [...this.selected];
     this.config.groups = this.findParents();
 
@@ -161,11 +170,21 @@ export class FilterTreeComponent implements OnInit {
     });
   }
 
+  private rememberOuter() {
+    for (const path of this.selected) {
+      for (const parent of parentsOf(path)) {
+        if (this.selected.has(parent)) {
+          this.outer.add(parent);
+        }
+      }
+    }
+  }
+
   private deselectParents(folder: Folder) {
-    const segments = folder.path.split('/');
-    while (segments.length > 0) {
-      segments.pop();
-      this.selected.delete(segments.join('/'));
+    for (const parent of parentsOf(folder.path)) {
+      if (!this.outer.has(parent)) {
+        this.selected.delete(parent);
+      }
     }
   }
 
@@ -197,6 +216,11 @@ export class FilterTreeComponent implements OnInit {
     }
     return selected;
   }
+}
+
+function parentsOf(path: string): string[] {
+  const segments = path.split('/');
+  return segments.map((_, index) => segments.slice(0, index).join('/'));
 }
 
 function removeFocus() {
