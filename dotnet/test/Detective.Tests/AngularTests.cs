@@ -209,6 +209,24 @@ public class AngularTests
     }
 
     [Fact]
+    public void The_folder_tree_offers_an_application_in_the_root()
+    {
+        using var repo = new TempGitRepo();
+        repo.Write("package.json", Package);
+        repo.Write("src/main.ts", "");
+        repo.Write("src/app/orders/order.ts", "");
+        repo.Write("Api/Api.csproj", "");
+        repo.Write("Api/OrderDto.cs", "");
+        var engine = new DetectiveEngine(new AnalysisOptions { Path = repo.Path });
+        Assert.Equal(new[] { ".", "Api", "src/app/orders" }, engine.Config.Scopes);
+        Assert.Equal(new[] { ".", "Api", "src" }, engine.Folders().Select(folder => folder.Path));
+
+        // Whoever switches it off can switch it on again.
+        engine.SaveConfig(new Config { Scopes = new() { "Api" }, Filter = engine.Config.Filter });
+        Assert.Equal(new[] { ".", "Api", "src" }, engine.Folders().Select(folder => folder.Path));
+    }
+
+    [Fact]
     public void The_check_covers_an_api_and_its_client()
     {
         using var repo = WithApiAndClient();

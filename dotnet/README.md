@@ -28,8 +28,8 @@ For a .NET repository, **modules ("scopes") are auto-detected as the directories
 that contain a `.csproj`** — the natural unit of modularity in .NET — mirroring
 how the original inferred modules from an Nx/TypeScript workspace. Without projects,
 or with a single one in the root folder, they are the top-level folders. A file
-belongs to the module in the closest folder above it; the module `.` holds what is
-in no other one.
+belongs to the module in the closest folder above it; the module `.`, if there is
+one, holds what is in no other one.
 
 In **Angular code**, each project of an Angular or Nx workspace is a module, and so is each
 folder in its `src/app`. Folders that only group others, such as `features` or `pages`, are
@@ -55,7 +55,11 @@ not remind anyone who changes only one of them. Typical for an API and its clien
 DTO in C# and its counterpart in TypeScript. A pair of files counts when at least 5
 commits (adjustable) changed both, and these make up at least 20% of all commits that
 changed one or the other. Commits with more than 30 analyzed files say little about any
-two of them and do not count. Both files must be in a module.
+two of them and do not count. Both files must be in a module. Files outside of all
+projects, such as shared source files, are in none unless their folder is added to `scopes`
+or selected in the tree of the web app. The files of a module that is switched off there
+belong to the one around it: to leave out a folder of an Angular application, switch off
+the modules around it, too.
 
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that

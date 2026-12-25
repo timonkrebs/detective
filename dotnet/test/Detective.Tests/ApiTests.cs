@@ -31,6 +31,16 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
     }
 
     [Fact]
+    public async Task The_folder_tree_has_a_module_that_only_the_configuration_knows()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        await _client.PostAsJsonAsync(Url("config", repo.Path), new { scopes = new[] { "." } });
+
+        var folders = await Get("folders", repo.Path);
+        Assert.Equal(new[] { ".", "A", "B" }, folders.EnumerateArray().Select(f => f.GetProperty("path").GetString()));
+    }
+
+    [Fact]
     public async Task Hidden_coupling_takes_a_minimum_number_of_commits()
     {
         using var repo = TempGitRepo.WithTwoProjects();
