@@ -9,7 +9,8 @@ internal static class ProcessRunner
     public static string Git(string repoPath, string[] args, params (string Name, string Value)[] environment)
     {
         var (code, output, error) = Run("git", args, repoPath, environment);
-        if (code != 0) throw new InvalidOperationException($"git {args[0]} failed: {error.Trim()}");
+        var command = args[0] == "-c" ? args[2] : args[0]; // "-c name=value" goes before it
+        if (code != 0) throw new InvalidOperationException($"git {command} failed: {error.Trim()}");
         return output;
     }
 

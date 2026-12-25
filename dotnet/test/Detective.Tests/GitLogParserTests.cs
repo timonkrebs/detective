@@ -155,6 +155,7 @@ public class GitLogParserTests
     [InlineData("i18n.logOutputEncoding", "ISO-8859-1")]
     [InlineData("log.showRoot", "false")]
     [InlineData("log.diffMerges", "off")]
+    [InlineData("log.showSignature", "true")]
     public void Settings_of_the_user_do_not_change_the_log(string name, string value)
     {
         using var repo = TempGitRepo.WithTwoProjects();
@@ -163,6 +164,9 @@ public class GitLogParserTests
         repo.Commit("Fix für die Größe");
         repo.Git("checkout", "-q", "-");
         repo.Git("merge", "-q", "--no-ff", "-m", "merge", "feature");
+        // Any signature will do: this one makes Git fail as soon as it looks at it.
+        repo.Write("signed", repo.Git("cat-file", "commit", "HEAD").Replace("\n\n", "\ngpgsig x\n\n"));
+        repo.Git("update-ref", "HEAD", repo.Git("hash-object", "-t", "commit", "-w", "signed").Trim());
         var git = new GitLogProvider(repo.Path);
         var (log, mainLine) = (git.GetLog(), git.GetMainLine("HEAD"));
 
@@ -171,6 +175,16 @@ public class GitLogParserTests
         Assert.Contains("Fix für die Größe", log);
         Assert.Equal(log, git.GetLog(forceRefresh: true));
         Assert.Equal(mainLine, git.GetMainLine("HEAD"));
+    }
+
+    [Fact]
+    public void An_error_names_the_command_that_failed()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+
+        var error = Assert.Throws<InvalidOperationException>(() => new GitLogProvider(repo.Path).GetMainLine("missing"));
+
+        Assert.StartsWith("git log failed: ", error.Message);
     }
 
     // ---- The format of GitLogProvider ---------------------------------------

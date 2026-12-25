@@ -42,7 +42,8 @@ public sealed class TempGitRepo : IDisposable
         Git("commit", "-q", "-m", message);
     }
 
-    public void Git(params string[] args)
+    /// <summary>Runs a git command and returns what it prints.</summary>
+    public string Git(params string[] args)
     {
         var psi = new ProcessStartInfo("git")
         {
@@ -61,6 +62,7 @@ public sealed class TempGitRepo : IDisposable
         if (p.ExitCode != 0)
             throw new InvalidOperationException(
                 $"git {string.Join(' ', args)} failed: {stderr.Result}{stdout.Result}");
+        return stdout.Result;
     }
 
     public void Dispose()
