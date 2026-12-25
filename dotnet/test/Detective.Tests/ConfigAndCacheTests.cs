@@ -81,16 +81,34 @@ public class ConfigAndCacheTests
         Assert.Empty(engine.Config.Scopes);
     }
 
-    [Fact]
-    public void An_incomplete_rule_is_reported()
+    [Theory]
+    [InlineData("""{ "filter": null }""")]
+    [InlineData("""{ "filter": { "files": null, "logs": null } }""")]
+    [InlineData("""{ "scopes": null, "groups": null, "teams": null, "aliases": null, "entries": null, "forbidden": null }""")]
+    public void Null_is_the_same_as_nothing(string json)
     {
         using var repo = TempGitRepo.WithTwoProjects();
-        repo.Write(DotnetConfig, """{ "forbidden": [{ "from": "A" }] }""");
+        repo.Write(DotnetConfig, json);
+        var engine = new DetectiveEngine(new AnalysisOptions { Path = repo.Path });
+
+        Assert.Equal(new[] { 1, 1 }, engine.Coupling().FileCount);
+        Assert.Equal(2, engine.Hotspots(new HotspotCriteria()).Hotspots.Count);
+        Assert.Single(engine.TeamAlignment().Teams);
+        Assert.Equal(0, engine.Check("HEAD").Rules);
+    }
+
+    [Theory]
+    [InlineData("""{ "from": "A" }""")]
+    [InlineData("""{ "from": "A", "to": null }""")]
+    public void An_incomplete_rule_is_reported(string rule)
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write(DotnetConfig, $$"""{ "forbidden": [{{rule}}] }""");
 
         var error = Assert.Throws<InvalidDataException>(() => new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).Config);
 
         Assert.Contains("config.json is not a valid configuration", error.Message);
-        Assert.Contains("'to'", error.Message);
+        Assert.Contains("'to'", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>For example the API and the WPF app, started for the first time in a repository.</summary>

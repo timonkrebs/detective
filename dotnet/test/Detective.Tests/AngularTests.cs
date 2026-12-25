@@ -32,6 +32,7 @@ public class AngularTests
     {
         var modules = Modules(
             ("package.json", Package.Replace("dependencies", "devDependencies")),
+            ("src/main.ts", ""),
             ("src/app/features/orders/order.ts", ""),
             ("src/app/features/customers/list/list.component.ts", ""),
             ("src/app/pages/start.component.ts", ""), // nothing to group here
@@ -43,7 +44,7 @@ public class AngularTests
     [Fact]
     public void Each_project_of_a_workspace_is_a_module()
     {
-        var angular = Modules(
+        var modules = Modules(
             ("package.json", Package),
             ("angular.json", """
                 {
@@ -51,29 +52,97 @@ public class AngularTests
                   "projects": {
                     "shop": { "root": "projects/shop", "sourceRoot": "projects/shop/src" },
                     "ui": { "root": "projects/ui" },
+                    "admin": { "root": "tools/../admin", "sourceRoot": "tools/../admin/code" },
                     "empty": { "root": "projects/empty" },
                     "broken": 1,
                   }
                 }
                 """),
+            ("projects/shop/src/main.ts", ""),
             ("projects/shop/src/app/cart/cart.service.ts", ""),
             ("projects/ui/package.json", Package.Replace("dependencies", "peerDependencies")),
             ("projects/ui/src/public-api.ts", ""),
             ("projects/empty/readme.md", ""),
+            ("admin/package.json", Package),
+            ("admin/code/app/users/user.service.ts", ""),
+            ("admin/src/app/other/not-the-application.ts", ""),
             ("packages/grid/package.json", Package.Replace("dependencies", "peerDependencies")), // not in angular.json
             ("packages/grid/src/grid.component.ts", ""),
             ("dist/ui/package.json", Package.Replace("dependencies", "peerDependencies")), // compiled
             ("dist/ui/index.d.ts", ""));
-        var nx = Modules(
+
+        Assert.Equal(new[] { "admin", "admin/code/app/users", "packages/grid", "projects/shop", "projects/shop/src/app/cart", "projects/ui" }, modules);
+    }
+
+    [Theory]
+    [InlineData("package.json")] // the usual way: all projects use the same version
+    [InlineData("apps/shop/package.json")]
+    public void Each_project_of_an_Nx_workspace_is_a_module(string package)
+    {
+        var modules = Modules(
+            ("Api/project.json", "{ }"), // the first versions of .NET Core had it as well
+            ("Api/wwwroot/site.ts", ""),
+            ("Web/nx.json", "{ }"),
+            ("Web/" + package, Package),
+            ("Web/tools/build.ts", ""),
+            ("Web/apps/shop/project.json", """{ "sourceRoot": "apps/shop/code" }"""),
+            ("Web/apps/shop/code/main.ts", ""),
+            ("Web/apps/shop/code/app/cart/cart.service.ts", ""),
+            ("Web/apps/admin/project.json", """{ "sourceRoot": "apps/old-name/src" }"""), // Nx does not complain
+            ("Web/apps/admin/src/main.ts", ""),
+            ("Web/apps/admin/src/app/users/user.service.ts", ""),
+            ("Web/libs/models/project.json", "{ }"),
+            ("Web/libs/models/src/app/not-an-application.ts", ""),
+            ("Web/libs/models/src/index.ts", ""));
+
+        Assert.Equal(new[]
+        {
+            "Web/apps/admin", "Web/apps/admin/src/app/users", "Web/apps/shop", "Web/apps/shop/code/app/cart", "Web/libs/models",
+        }, modules);
+    }
+
+    [Fact]
+    public void Older_versions_of_Nx_list_the_projects_in_another_file()
+    {
+        var modules = Modules(
+            ("nx.json", "{ }"),
             ("package.json", Package),
-            ("tools/build.ts", ""),
-            ("apps/shop/project.json", "{ }"),
+            ("workspace.json", """{ "projects": { "shop": { "root": "apps/shop", "sourceRoot": "apps/shop/src" }, "ui": "libs/ui" } }"""),
+            ("apps/shop/src/main.ts", ""),
             ("apps/shop/src/app/cart/cart.service.ts", ""),
             ("libs/ui/project.json", "{ }"),
             ("libs/ui/src/index.ts", ""));
 
-        Assert.Equal(new[] { "packages/grid", "projects/shop", "projects/shop/src/app/cart", "projects/ui" }, angular);
-        Assert.Equal(new[] { "apps/shop", "apps/shop/src/app/cart", "libs/ui" }, nx);
+        Assert.Equal(new[] { "apps/shop", "apps/shop/src/app/cart", "libs/ui" }, modules);
+    }
+
+    /// <summary>The names of the folders do not matter, and neither does it whether someone has just compiled the package.</summary>
+    [Theory]
+    [InlineData(". src/app/orders", "dist/package.json", "dist/index.d.ts", "build/package.json", "build/index.d.ts")]
+    [InlineData(". libs/grid src/app/orders", "libs/grid/package.json", "libs/grid/src/grid.component.ts")]
+    [InlineData(". src/app/orders tools/grid", "tools/grid/package.json", "tools/grid/src/grid.component.ts")]
+    [InlineData(". demo demo/src/app/home src/app/orders", "demo/package.json", "demo/angular.json", "demo/src/main.ts", "demo/src/app/home/home.component.ts")]
+    public void A_package_can_have_others_in_its_folder(string modules, params string[] files)
+    {
+        var all = files.Concat(new[] { "package.json", "src/public-api.ts", "src/app/orders/order.ts" }).Select(file => (file, Path.GetFileName(file) switch
+        {
+            "package.json" => Package,
+            "angular.json" => """{ "projects": { "demo": { "root": "" } } }""",
+            _ => "",
+        }));
+
+        Assert.Equal(modules, string.Join(' ', Modules(all.ToArray())));
+    }
+
+    [Fact]
+    public void A_folder_that_only_holds_other_modules_is_none()
+    {
+        var modules = Modules(
+            ("package.json", Package),
+            ("packages/grid/package.json", Package), ("packages/grid/src/grid.component.ts", ""),
+            ("packages/tree/package.json", Package), ("packages/tree/src/tree.component.ts", ""));
+
+        Assert.Equal(new[] { "packages/grid", "packages/tree" }, modules);
     }
 
     [Fact]
@@ -85,11 +154,34 @@ public class AngularTests
         repo.Write("Api/wwwroot/site.ts", "");
         repo.Write("React/package.json", Package.Replace("angular", "types"));
         repo.Write("React/src/app/orders/order.ts", "");
+        repo.Write("React/nx.json", "{ }");
+        repo.Write("React/workspace.json", """{ "projects": { "server": "libs/server" } }""");
+        repo.Write("React/libs/server/project.json", "{ }");
+        repo.Write("React/libs/server/src/index.ts", "");
         repo.Write("broken/package.json", "{");
         var config = new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).Config;
 
         Assert.Equal(new[] { "Api" }, config.Scopes);
         Assert.DoesNotContain("**/*.ts", config.Filter.Files);
+    }
+
+    /// <summary>Someone may have chosen them before Angular code was analyzed.</summary>
+    [Theory]
+    [InlineData("""{ "filter": { "files": ["**/*.cs", "!**/Migrations/**"] } }""", "Api", false)]
+    [InlineData("""{ "Scopes": ["Api"], "Filter": { "Files": [] } }""", "Api", false)]
+    [InlineData("""{ "scopes": ["Api", "Web"] }""", "Api Web", true)]
+    [InlineData("""{ "scopes": ["Api", "./Web/src/"] }""", "./Web/src/ Api", true)]
+    [InlineData("""{ "filter": { "files": ["**/*.ts", "!**/admin/**"] } }""", "Api Web Web/src/app/orders", true)]
+    [InlineData("{ }", "Api Web Web/src/app/admin Web/src/app/orders", true)]
+    public void A_configuration_keeps_its_modules_and_files(string json, string modules, bool hasTypeScript)
+    {
+        using var repo = WithApiAndClient();
+        repo.Write(".detective/dotnet/config.json", json);
+
+        var config = new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).Config;
+
+        Assert.Equal(modules, string.Join(' ', config.Scopes));
+        Assert.Equal(hasTypeScript, config.Filter.Files.Contains("**/*.ts"));
     }
 
     [Fact]
