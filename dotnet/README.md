@@ -66,10 +66,11 @@ the modules around it, too.
 may already be in there. At least 3 commits (adjustable) must have fixed something. A
 commit counts as a fix if the subject of its message contains *bug* or a form of *fix*,
 *bugfix* or *hotfix*. In [Conventional Commits](https://www.conventionalcommits.org) the type
-decides, so `test: fix …` does not count. Neither do commits that only repair tests or the
-build (`Fix tests`, `Build fix`), revert a fix or change more than 30 analyzed files. Words
-can mislead, and only English ones are known. That is why the apps and `--json` list the
-commits that count. As with the hidden coupling, only files in a module are considered.
+decides, so `test: fix …` does not count. Neither do commits that revert a fix or change
+more than 30 analyzed files, nor those whose subject says no more than `Fix tests` or
+`Build fix`. Words can mislead, and only English ones are known. That is why the apps and
+`--json` list the commits that count. As with the hidden coupling, only files in a module
+are considered.
 
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that

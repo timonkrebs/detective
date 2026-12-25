@@ -57,13 +57,15 @@ public static partial class BugfixHotspotAnalyzer
 
     /// <summary>
     /// Conventional Commits begin with their type: "test: fix …" does not fix a bug. And who reverts a fix brings the bug back.
+    /// Azure DevOps writes "Merged PR 12: " in front of a squashed pull request.
     /// </summary>
-    [GeneratedRegex(@"^(Revert ""|(feat|feature|docs?|tests?|chore|build|ci|style|refactor|perf|revert)(\([^)]*\))?!?:)",
+    [GeneratedRegex(@"^(Merged PR \d+: )?" +
+        @"(Revert ""|(feat|feature|docs?|tests?|chore|build|ci|style|refactor|perf|revert)(\([^)]*\))?!?:)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OtherPurpose();
 
     /// <summary>"Fix the tests" or "Build fix" and nothing else: what the types "test" and "build" say in Conventional Commits.</summary>
-    [GeneratedRegex(@"^(fix(e[sd]|ing)? )?((the|all|some|another|small|unit|failing|broken|flaky) )*" +
+    [GeneratedRegex(@"^(Merged PR \d+: )?(fix(e[sd]|ing)? )?((the|all|some|another|small|unit|failing|broken|flaky) )*" +
         @"(tests?|builds?|compile errors?)( fix(e[sd])?)?\W*(\(#\d+\))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex TestsOrBuild();
 }

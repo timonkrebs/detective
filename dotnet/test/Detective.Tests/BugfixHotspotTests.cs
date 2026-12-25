@@ -35,6 +35,7 @@ public class BugfixHotspotTests
     [InlineData("Fix crash in the new feature: paging")]
     [InlineData("Fix tests and the order of the pages")]
     [InlineData("Paging and tests fixed")]
+    [InlineData("Merged PR 12: Fix crash")]
     public void Recognizes_a_fix_by_its_message(string message) =>
         Assert.Equal(message, Assert.Single(Calc(Log(Commit(message, "Map.cs")), minFixes: 1)).Fixes.Single().Message);
 
@@ -49,6 +50,9 @@ public class BugfixHotspotTests
     [InlineData("Fix the failing unit tests")]
     [InlineData("Another build fix. (#12)")]
     [InlineData("Compile errors fixed")]
+    [InlineData("Merged PR 12: test: fix the tests")]
+    [InlineData("Merged PR 13: Revert \"Fix crash\"")]
+    [InlineData("Merged PR 14: Fix tests")]
     public void Other_commits_do_not_count(string message) =>
         Assert.Empty(Calc(Log(Commit(message, "Map.cs")), minFixes: 1));
 
@@ -70,10 +74,12 @@ public class BugfixHotspotTests
             Repeat(1, "change", "Few.cs"),
             Repeat(4, "Fix", "Often.cs", "All.cs"),
             Repeat(2, "change", "Often.cs"),
+            Repeat(5, "Fix", "Rarely.cs"),
+            Repeat(10, "change", "Rarely.cs"),
         }.SelectMany(commits => commits).ToArray());
 
         Assert.Equal(
-            new[] { ("All.cs", 100, 4), ("Often.cs", 67, 4), ("Few.cs", 67, 2) },
+            new[] { ("All.cs", 100, 4), ("Often.cs", 67, 4), ("Few.cs", 67, 2), ("Rarely.cs", 33, 5) },
             Calc(log, minFixes: 1).Select(hotspot => (hotspot.FileName, hotspot.Percent, hotspot.Fixes.Count)));
 
         static IEnumerable<string> Repeat(int times, string subject, params string[] files) =>
