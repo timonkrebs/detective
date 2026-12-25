@@ -122,8 +122,9 @@ public static class GitLogParser
 
     private static LogHeader ParseHeader(string line)
     {
-        var info = line.Split('\t')[0];
-        var parts = info.Split(',').ToList();
+        // The message follows after the address. A name can hold a tab as well, but no '>': Git removes it.
+        var end = line.IndexOf('\t', Math.Max(line.IndexOf(">,", StringComparison.Ordinal), 0));
+        var parts = line[..end].Split(',').ToList();
         var iso = parts[^1];
         parts.RemoveAt(parts.Count - 1);
         var date = ToDate(iso);
@@ -131,7 +132,8 @@ public static class GitLogParser
         var userParts = fullUserName.Split('<');
         var userName = CleanUserName(userParts[0]);
         var email = userParts.Length > 1 ? CleanEmail(userParts[1]) : string.Empty;
-        return new LogHeader { UserName = userName, Email = email, Date = date };
+        var message = line[(end + 1)..^1]; // the quote at the end belongs to the format of the log
+        return new LogHeader { UserName = userName, Email = email, Date = date, Message = message };
     }
 
     private static DateTimeOffset ToDate(string iso)

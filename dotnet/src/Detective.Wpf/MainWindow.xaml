@@ -82,6 +82,49 @@
                 </DockPanel>
             </TabItem>
 
+            <TabItem Header="Bugfix Hotspots">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
+                        <TextBlock Text="Files with" VerticalAlignment="Center" />
+                        <Slider Width="220" Minimum="1" Maximum="20" Margin="8,0"
+                                Value="{Binding MinFixesInput}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding MinFixesInput, StringFormat='{}{0} or more bug fixes. Select a file to see them.'}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                    <!-- Scrolls by pixels: a file with many fixes can be higher than the window. -->
+                    <DataGrid ItemsSource="{Binding BugfixHotspots}" VirtualizingPanel.ScrollUnit="Pixel">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Bug fixes %" Binding="{Binding Percent, Mode=OneWay}" Width="100">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                        <Setter Property="Foreground"
+                                                Value="{Binding Percent, Mode=OneWay, Converter={StaticResource ScoreBrush}, ConverterParameter=30}" />
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Bug fixes" Binding="{Binding Fixes.Count, Mode=OneWay}" Width="90" />
+                            <DataGridTextColumn Header="Commits" Binding="{Binding Commits}" Width="80" />
+                            <DataGridTextColumn Header="File" Binding="{Binding FileName}" Width="*" />
+                        </DataGrid.Columns>
+                        <DataGrid.RowDetailsTemplate>
+                            <DataTemplate>
+                                <ItemsControl ItemsSource="{Binding Fixes}" Margin="100,4,8,8">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock TextWrapping="Wrap">
+                                                <Run Text="{Binding Date.LocalDateTime, StringFormat=yyyy-MM-dd, Mode=OneWay}" />
+                                                <Run Text="{Binding Message, Mode=OneWay}" />
+                                            </TextBlock>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </DataTemplate>
+                        </DataGrid.RowDetailsTemplate>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
             <TabItem Header="Coupling">
                 <Grid>
                     <Grid.RowDefinitions>

@@ -13,7 +13,7 @@ namespace Detective.ViewModels;
 /// <para>The reactive graph:</para>
 /// <list type="bullet">
 ///   <item><b>Signals</b> (inputs): repo path, limits, hotspot min-score, metric,
-///   minimum for the hidden coupling, team-by-user, and a refresh token.</item>
+///   minimums for the hidden coupling and the bugfix hotspots, team-by-user, and a refresh token.</item>
 ///   <item><b>MemoizR</b> (memoized/derived): one per analysis. They depend only on
 ///   the signals they read, so e.g. moving the min-score slider recomputes
 ///   <see cref="Hotspots"/> only — coupling and team alignment are untouched.</item>
@@ -33,6 +33,7 @@ public sealed class DetectiveViewModel : ObservableObject
     private readonly Signal<int> _minScore;
     private readonly Signal<ComplexityMetric> _metric;
     private readonly Signal<int> _minTogether;
+    private readonly Signal<int> _minFixes;
     private readonly Signal<bool> _byUser;
     private readonly Signal<int> _refresh;
 
@@ -42,6 +43,7 @@ public sealed class DetectiveViewModel : ObservableObject
     private readonly MemoizR<Outcome<ChangeCouplingResult>> _changeCoupling;
     private readonly MemoizR<Outcome<List<HiddenCoupling>>> _hiddenCoupling;
     private readonly MemoizR<Outcome<HotspotResult>> _hotspots;
+    private readonly MemoizR<Outcome<List<BugfixHotspot>>> _bugfixHotspots;
     private readonly MemoizR<Outcome<TeamAlignmentResult>> _team;
     private readonly MemoizR<Outcome<List<CodeMetrics>>> _code;
 
@@ -55,6 +57,7 @@ public sealed class DetectiveViewModel : ObservableObject
         _minScore = _f.CreateSignal(nameof(_minScore), 0);
         _metric = _f.CreateSignal(nameof(_metric), ComplexityMetric.McCabe);
         _minTogether = _f.CreateSignal(nameof(_minTogether), HiddenCouplingAnalyzer.DefaultMinTogether);
+        _minFixes = _f.CreateSignal(nameof(_minFixes), BugfixHotspotAnalyzer.DefaultMinFixes);
         _byUser = _f.CreateSignal(nameof(_byUser), false);
         _refresh = _f.CreateSignal(nameof(_refresh), 0);
 
@@ -93,6 +96,14 @@ public sealed class DetectiveViewModel : ObservableObject
             var limits = await _limits.Get();
             var criteria = new HotspotCriteria { MinScore = await _minScore.Get(), Metric = await _metric.Get() };
             return await RunAsync(() => e.Value!.Hotspots(criteria, limits));
+        });
+
+        _bugfixHotspots = _f.CreateMemoizR(nameof(_bugfixHotspots), async () =>
+        {
+            var e = await _engine.Get();
+            var limits = await _limits.Get();
+            var minFixes = await _minFixes.Get();
+            return await RunAsync(() => e.Value!.BugfixHotspots(minFixes, limits: limits));
         });
 
         _team = _f.CreateMemoizR(nameof(_team), async () =>
@@ -185,6 +196,14 @@ public sealed class DetectiveViewModel : ObservableObject
         set { if (SetField(ref _minTogetherInput, value)) _ = UpdateAsync(() => _minTogether.Set(MinTogetherInput)); }
     }
 
+    private int _minFixesInput = BugfixHotspotAnalyzer.DefaultMinFixes;
+    /// <summary>Live input: changing it recomputes only the bugfix hotspots.</summary>
+    public int MinFixesInput
+    {
+        get => _minFixesInput;
+        set { if (SetField(ref _minFixesInput, value)) _ = UpdateAsync(() => _minFixes.Set(MinFixesInput)); }
+    }
+
     private bool _byUserInput;
     /// <summary>Live input: changing it recomputes only the team alignment.</summary>
     public bool ByUserInput
@@ -220,6 +239,9 @@ public sealed class DetectiveViewModel : ObservableObject
 
     private HotspotResult _hotspotResult = new();
     public HotspotResult Hotspots { get => _hotspotResult; private set => SetField(ref _hotspotResult, value); }
+
+    private List<BugfixHotspot> _bugfixHotspotResult = new();
+    public List<BugfixHotspot> BugfixHotspots { get => _bugfixHotspotResult; private set => SetField(ref _bugfixHotspotResult, value); }
 
     private TeamAlignmentResult _teamResult = new();
     public TeamAlignmentResult TeamAlignment
@@ -336,6 +358,7 @@ public sealed class DetectiveViewModel : ObservableObject
         if ((await _engine.Get()).Error is { } error)
         {
             Hotspots = new();
+            BugfixHotspots = new();
             ChangeCoupling = new();
             TeamAlignment = new();
             Code = new();
@@ -354,6 +377,7 @@ public sealed class DetectiveViewModel : ObservableObject
 
         // Every tab is filled as soon as its result is there, so the slowest one comes last.
         Hotspots = ResultOf("Hotspots", await _hotspots.Get());
+        BugfixHotspots = ResultOf("Bugfix Hotspots", await _bugfixHotspots.Get());
         ChangeCoupling = ResultOf("Change Coupling", await _changeCoupling.Get());
         TeamAlignment = ResultOf("Team Alignment", await _team.Get());
         Code = ResultOf("Code", await _code.Get());

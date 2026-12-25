@@ -126,7 +126,7 @@ public sealed class HotspotAnalyzer
     }
 
     /// <summary>Selects the files of a module; any other folder can be given as well.</summary>
-    private static Func<string, bool> ModuleFilter(string module, List<string> scopes)
+    internal static Func<string, bool> ModuleFilter(string module, List<string> scopes)
     {
         if (string.IsNullOrEmpty(module)) return _ => true;
 

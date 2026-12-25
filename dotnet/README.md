@@ -12,8 +12,8 @@ WPF with MemoizR signals and memos.
 
 ## What it does
 
-The same four analyses as the original, plus two of its own (hidden coupling and a
-Roslyn code x-ray):
+The same four analyses as the original, plus three of its own (hidden coupling, bugfix
+hotspots and a Roslyn code x-ray):
 
 | Analysis | Question it answers | Source |
 | --- | --- | --- |
@@ -21,6 +21,7 @@ Roslyn code x-ray):
 | **Change coupling** | Which modules keep changing *together*? | `git log --numstat` |
 | **Hidden coupling** | Which files keep changing together although neither uses the other? | both of the above |
 | **Hotspots** | Which files are complex *and* churn a lot? | git churn × McCabe |
+| **Bugfix hotspots** | In which files did many of the changes fix a bug? | `git log` messages |
 | **Team alignment** | Do team boundaries match module boundaries? | `git log` authors + teams |
 | **Code x-ray** | Per-file complexity, nesting, method/type counts (C# only) | Roslyn |
 
@@ -60,6 +61,15 @@ projects, such as shared source files, are in none unless their folder is added 
 or selected in the tree of the web app. The files of a module that is switched off there
 belong to the one around it: to leave out a folder of an Angular application, switch off
 the modules around it, too.
+
+**Bugfix hotspots** are files where a large share of the changes fixed a bug: the next one
+may already be in there. At least 3 commits (adjustable) must have fixed something. A
+commit counts as a fix if the subject of its message contains *bug* or a form of *fix*,
+*bugfix* or *hotfix*. In [Conventional Commits](https://www.conventionalcommits.org) the type
+decides, so `test: fix …` does not count. Neither do commits that only repair tests or the
+build (`Fix tests`, `Build fix`), revert a fix or change more than 30 analyzed files. Words
+can mislead, and only English ones are known. That is why the apps and `--json` list the
+commits that count. As with the hidden coupling, only files in a module are considered.
 
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that
@@ -106,6 +116,7 @@ every analysis is a **memo** that runs again only when something it reads has ch
 | `changeCoupling` | `engine`, `limits` | `ChangeCoupling` |
 | `hiddenCoupling` | `engine`, `limits`, `minTogether` | `HiddenCoupling` |
 | `hotspots` | `engine`, `limits`, `minScore`, `metric` | `Hotspots` |
+| `bugfixHotspots` | `engine`, `limits`, `minFixes` | `BugfixHotspots` |
 | `team` | `engine`, `limits`, `byUser` | `TeamAlignment` |
 
 ```csharp
@@ -139,9 +150,9 @@ dotnet run --project src/Detective.Cli -- --path /path/to/repo --analysis all
 ```
 
 Useful options:
-`--analysis coupling|change-coupling|hidden-coupling|hotspots|team-alignment|code|all`,
+`--analysis coupling|change-coupling|hidden-coupling|hotspots|bugfix-hotspots|team-alignment|code|all`,
 `--check <branch>`, `--limit-commits N`, `--limit-months N`, `--min-score N`, `--min-together N`,
-`--metric McCabe|Length`, `--module <scope>`, `--by-user`, `--demo`, `--json`,
+`--min-fixes N`, `--metric McCabe|Length`, `--module <scope>`, `--by-user`, `--demo`, `--json`,
 `--fill-cache`. (`--help` for the full list.)
 
 For scripts: `--json` prints one JSON document, with `--analysis all` an object that holds
@@ -174,6 +185,11 @@ Example — analyzing the MemoizR repository itself (excerpt):
     2352       42     56  MemoizR/Context.cs
     1633       71     23  MemoizR.Tests/ReactiveTests.cs
     1394       34     41  MemoizR/MemoHandlR.cs
+
+== Bugfix hotspots (a large share of the changes fixed a bug) ==
+   35%     6 of 17   commits  MemoizR.StructuredConcurrency/StructuredReduceJob.cs
+   33%     4 of 12   commits  MemoizR.StructuredConcurrency/StructuredRaceJob.cs
+   33%     3 of 9    commits  MemoizR/MemoBase.cs
 ```
 
 ### Checking a pull request
@@ -247,7 +263,7 @@ cd dotnet
 dotnet run --project src\Detective.Wpf -- C:\path\to\repo
 ```
 
-Enter a repository path, click **Analyze**, and explore the tabs (Hotspots,
+Enter a repository path, click **Analyze**, and explore the tabs (Hotspots, Bugfix Hotspots,
 Coupling, Change Coupling, Hidden Coupling, Team Alignment, Code x-ray). The limits for
 the git history, the sliders and the metric/by-user toggles update results live through
 MemoizR.
@@ -272,11 +288,12 @@ DETECTIVE_REPO=/path/to/repo dotnet run --project dotnet/src/Detective.Api
 ```
 
 Endpoints: `/api/coupling`, `/api/change-coupling`, `/api/hidden-coupling`,
-`/api/hotspots(+/aggregated)`, `/api/team-alignment`, `/api/modules`, `/api/folders`,
-`/api/config` (GET/POST), `/api/status`, `/api/cache/log(+/update)`, `/api/code`. Query
-params match the original backend (`limitCommits`, `limitMonths`, `minScore`, `metric`,
-`module`, `byUser`), and the hidden coupling also takes `minTogether`; the repo can be
-overridden per request with the path of another git repository in `?path=`.
+`/api/hotspots(+/aggregated)`, `/api/bugfix-hotspots`, `/api/team-alignment`, `/api/modules`,
+`/api/folders`, `/api/config` (GET/POST), `/api/status`, `/api/cache/log(+/update)`,
+`/api/code`. Query params match the original backend (`limitCommits`, `limitMonths`,
+`minScore`, `metric`, `module`, `byUser`), the hidden coupling also takes `minTogether`, and
+the bugfix hotspots take `minFixes`; the repo can be overridden per request with the path of
+another git repository in `?path=`.
 
 The result DTOs serialize to the same camelCase shapes as the Angular models
 (`CouplingResult`, `HotspotResult`, `TeamAlignmentResult`, …). A changed config applies

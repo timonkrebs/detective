@@ -11,25 +11,27 @@ public class GitLogParserTests
     public void Parses_headers_bodies_and_dates()
     {
         const string log =
-            "\"Doe, Jane <jane@x.io>,2024-03-02T12:00:00+00:00\tfeat: a\"\n" +
+            "\"Doe,\tJane <jane@x.io>,2024-03-02T12:00:00+00:00\tfeat: a\"\n" +
             "10\t2\tsrc/a/File.cs\0" +
             "-\t-\tsrc/b/Other.cs\0" +
             "\0" +
-            "\"John <john@x.io>,2024-03-01T12:00:00Z\trefactor\"\n" + // how newer versions of Git write UTC
+            "\"John <john@x.io>,2024-03-01T12:00:00Z\tsay \"hello\"\tand \"bye\"\"\n" + // how newer versions of Git write UTC
             "2\t0\tsrc/a/File.cs\0";
 
         var entries = Parse(log);
 
         Assert.Equal(2, entries.Count);
         var first = entries[0];
-        Assert.Equal("Doe, Jane", first.Header.UserName);
+        Assert.Equal("Doe,\tJane", first.Header.UserName);
         Assert.Equal("jane@x.io", first.Header.Email);
         Assert.Equal(new DateTimeOffset(2024, 3, 2, 12, 0, 0, TimeSpan.Zero), first.Header.Date);
+        Assert.Equal("feat: a", first.Header.Message);
         Assert.Equal(
             new[] { ("src/a/File.cs", 10, 2), ("src/b/Other.cs", 0, 0) }, // binary files have no line numbers
             first.Body.Select(b => (b.Path, b.LinesAdded, b.LinesRemoved)));
         Assert.Equal("John", entries[1].Header.UserName);
         Assert.Equal(first.Header.Date.AddDays(-1), entries[1].Header.Date);
+        Assert.Equal("say \"hello\"\tand \"bye\"", entries[1].Header.Message);
     }
 
     [Fact]

@@ -28,14 +28,14 @@ DetectiveEngine EngineFor(HttpRequest req)
     return engines.GetOrAdd(key, p => new DetectiveEngine(new AnalysisOptions { Path = p }));
 }
 
-static Limits LimitsFrom(HttpRequest req)
-{
-    int? Pos(string name) => int.TryParse(req.Query[name], out var v) && v > 0 ? v : null;
-    return new Limits { LimitCommits = Pos("limitCommits"), LimitMonths = Pos("limitMonths") };
-}
+static int? Positive(HttpRequest req, string name) => int.TryParse(req.Query[name], out var n) && n > 0 ? n : null;
 
-static int MinTogetherFrom(HttpRequest req) =>
-    int.TryParse(req.Query["minTogether"], out var n) && n > 0 ? n : HiddenCouplingAnalyzer.DefaultMinTogether;
+static Limits LimitsFrom(HttpRequest req) =>
+    new() { LimitCommits = Positive(req, "limitCommits"), LimitMonths = Positive(req, "limitMonths") };
+
+static int MinTogetherFrom(HttpRequest req) => Positive(req, "minTogether") ?? HiddenCouplingAnalyzer.DefaultMinTogether;
+
+static int MinFixesFrom(HttpRequest req) => Positive(req, "minFixes") ?? BugfixHotspotAnalyzer.DefaultMinFixes;
 
 static HotspotCriteria CriteriaFrom(HttpRequest req) => new()
 {
@@ -81,6 +81,8 @@ app.MapGet("/api/team-alignment", (HttpRequest req) =>
 app.MapGet("/api/hotspots", (HttpRequest req) => Run(req, e => e.Hotspots(CriteriaFrom(req), LimitsFrom(req))));
 app.MapGet("/api/hotspots/aggregated", (HttpRequest req) =>
     Run(req, e => e.AggregatedHotspots(CriteriaFrom(req), LimitsFrom(req))));
+app.MapGet("/api/bugfix-hotspots", (HttpRequest req) =>
+    Run(req, e => e.BugfixHotspots(MinFixesFrom(req), req.Query["module"].ToString(), LimitsFrom(req))));
 app.MapGet("/api/code", (HttpRequest req) => Run(req, e => e.CodeMetrics()));
 
 // ---- Not ported: trend analysis and its x-ray dialog ------------------------

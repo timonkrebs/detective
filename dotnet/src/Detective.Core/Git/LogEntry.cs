@@ -5,6 +5,8 @@ public sealed class LogHeader
     public string UserName { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public DateTimeOffset Date { get; set; } = DateTimeOffset.UnixEpoch;
+    /// <summary>The subject of the commit: its message up to the first blank line.</summary>
+    public string Message { get; set; } = string.Empty;
 }
 
 public sealed class LogBodyEntry

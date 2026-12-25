@@ -62,6 +62,20 @@ public sealed record HiddenCoupling(string FileA, string FileB, int Together, in
     public int Percent => (int)Math.Round(100.0 * Together / Commits);
 }
 
+// ---- Bugfix hotspots (files that needed many fixes) ------------------------
+
+/// <summary>A commit that fixed a bug.</summary>
+/// <param name="Message">The subject of the commit.</param>
+public sealed record Bugfix(DateTimeOffset Date, string Message);
+
+/// <summary>A file in which bugs were fixed again and again.</summary>
+/// <param name="Commits">All commits that changed the file.</param>
+/// <param name="Fixes">Those of them that fixed a bug, the latest first.</param>
+public sealed record BugfixHotspot(string FileName, int Commits, List<Bugfix> Fixes)
+{
+    public int Percent => (int)Math.Round(100.0 * Fixes.Count / Commits);
+}
+
 // ---- Check of a change, such as a pull request -----------------------------
 
 /// <summary>A file that nearly always changes along with a changed one, but not this time.</summary>
