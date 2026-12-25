@@ -1,11 +1,4 @@
-import {
-  Component,
-  computed,
-  effect,
-  inject,
-  untracked,
-  viewChild,
-} from '@angular/core';
+import { Component, computed, effect, inject, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -16,7 +9,11 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSliderModule } from '@angular/material/slider';
 import { MatSort, MatSortModule } from '@angular/material/sort';
 import { MatTableDataSource, MatTableModule } from '@angular/material/table';
-import { MatTooltipModule } from '@angular/material/tooltip';
+import {
+  MAT_TOOLTIP_DEFAULT_OPTIONS,
+  MatTooltipDefaultOptions,
+  MatTooltipModule,
+} from '@angular/material/tooltip';
 import { combineLatest, startWith } from 'rxjs';
 
 import { LimitsStore } from '../../data/limits.store';
@@ -33,6 +30,15 @@ import {
   HiddenCouplingFilter,
   HiddenCouplingStore,
 } from './hidden-coupling.store';
+
+// The help text of a column opens over the slider. The mouse must get through
+// it, because the text would stay open for as long as the mouse is on it.
+const TOOLTIP_OPTIONS: MatTooltipDefaultOptions = {
+  showDelay: 0,
+  hideDelay: 0,
+  touchendHideDelay: 1500,
+  disableTooltipInteractivity: true,
+};
 
 @Component({
   selector: 'app-hidden-coupling',
@@ -51,6 +57,9 @@ import {
     FileNamePipe,
     FolderPathPipe,
     LimitsComponent,
+  ],
+  providers: [
+    { provide: MAT_TOOLTIP_DEFAULT_OPTIONS, useValue: TOOLTIP_OPTIONS },
   ],
   templateUrl: './hidden-coupling.component.html',
   styleUrl: './hidden-coupling.component.css',
@@ -87,8 +96,7 @@ export class HiddenCouplingComponent {
     if (this.pairs()?.length) {
       return 'No pair of files matches the filter.';
     }
-    // While the slider moves, nothing is known yet about its new position.
-    const minTogether = untracked(this.minTogether);
+    const minTogether = this.hiddenCouplingStore.requestedMin();
     return `No hidden coupling with at least ${minTogether} common commits.`;
   });
 

@@ -155,6 +155,18 @@ describe('HiddenCouplingComponent', () => {
     flush();
   }));
 
+  it('does not let the help text of a column block the slider above', fakeAsync(() => {
+    answer(map);
+
+    const header = fixture.nativeElement.querySelector('.mat-column-together');
+    header.dispatchEvent(new Event('mouseenter'));
+    tick();
+
+    const help = document.querySelector('.mat-mdc-tooltip-panel');
+    expect(help?.classList).toContain('mat-mdc-tooltip-panel-non-interactive');
+    flush();
+  }));
+
   it('ignores an outdated answer, and the tree once someone left the page', () => {
     TestBed.inject(EventService).filterChanged.next();
     const [outdated, latest] = http.match(isHiddenCoupling);
@@ -185,8 +197,8 @@ describe('HiddenCouplingComponent', () => {
     expect(document.body.textContent).toContain('No git');
 
     reload();
-    answer();
     enter('.min-together input', 9);
+    answer();
     expect(texts('tbody tr')).toEqual([
       'No hidden coupling with at least 5 common commits.',
     ]);

@@ -25,6 +25,8 @@ export const HiddenCouplingStore = signalStore(
       minTogether: 5,
       words: '',
     } as HiddenCouplingFilter,
+    /** The minimum of the last request: the slider may have moved on. */
+    requestedMin: 0,
     /** Undefined before the first result and after a failed load. */
     pairs: undefined as HiddenCoupling[] | undefined,
     loading: false,
@@ -36,7 +38,7 @@ export const HiddenCouplingStore = signalStore(
       showError = injectShowError()
     ) => ({
       _load(options: LoadOptions): Observable<HiddenCoupling[] | undefined> {
-        patchState(store, { loading: true });
+        patchState(store, { loading: true, requestedMin: options.minTogether });
 
         return hiddenCouplingService
           .load(options.minTogether, options.limits)
