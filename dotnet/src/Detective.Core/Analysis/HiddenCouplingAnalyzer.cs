@@ -10,6 +10,9 @@ namespace Detective.Core.Analysis;
 /// </summary>
 public static class HiddenCouplingAnalyzer
 {
+    // Whoever changes one of these limits: the README, the help of the CLI and the Angular app (help texts,
+    // start value of the slider) name them, too.
+
     /// <summary>By chance, files change together once or twice, but hardly this often.</summary>
     public const int DefaultMinTogether = 5;
 
@@ -23,6 +26,7 @@ public static class HiddenCouplingAnalyzer
     public static List<HiddenCoupling> Calc(
         string log, Dictionary<string, List<string>> deps, Config config, int minTogether, Limits limits)
     {
+        var modules = new ModuleMap(config.Scopes);
         var commits = new Dictionary<string, int>();
         var together = new Dictionary<(string A, string B), int>();
 
@@ -30,7 +34,8 @@ public static class HiddenCouplingAnalyzer
         {
             if (entry.Body.Count > MaxFilesPerCommit) return;
             // Leaves out deleted files, and those in languages without analysis: nothing is known about what they use.
-            var files = entry.Body.Select(change => change.Path).Where(deps.ContainsKey)
+            var files = entry.Body.Select(change => change.Path)
+                .Where(file => deps.ContainsKey(file) && modules.IndexOf(file) >= 0)
                 .Distinct().Order(StringComparer.Ordinal).ToList();
 
             for (var i = 0; i < files.Count; i++)

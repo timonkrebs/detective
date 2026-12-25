@@ -1,0 +1,116 @@
+<div class="forensic-filter">
+  <div>
+    <mat-label>Min. Common Commits</mat-label>
+
+    <mat-slider min="2" max="50" step="1" class="min-together">
+      <input
+        matSliderThumb
+        aria-label="Min. Common Commits"
+        [ngModel]="minTogether()"
+        (ngModelChange)="updateFilter({ minTogether: $event })"
+      />
+    </mat-slider>
+    <mat-label class="value">{{ minTogether() }}</mat-label>
+
+    <mat-form-field appearance="outline" floatLabel="always" class="words">
+      <mat-label>Filter Files</mat-label>
+      <input
+        matInput
+        placeholder="e.g. .cs .ts"
+        [ngModel]="words()"
+        (ngModelChange)="updateFilter({ words: $event })"
+      />
+    </mat-form-field>
+
+    <mat-icon
+      matTooltip="Hidden Coupling shows files that keep changing together although neither uses the other. They often repeat the same logic, or they belong to an API and its client: filter by '.cs .ts' to see those. Pairs below 20 % are left out."
+      matTooltipPosition="above"
+      class="help-icon"
+    >
+      help_outline
+    </mat-icon>
+  </div>
+
+  <app-limits
+    [limits]="limits()"
+    (limitsChange)="updateLimits($event)"
+    [totalCommits]="totalCommits()"
+  >
+  </app-limits>
+</div>
+
+<div class="loading">
+  @if (loading()) {
+  <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+  }
+</div>
+
+<table
+  mat-table
+  [dataSource]="dataSource"
+  matSort
+  matSortActive="percent"
+  matSortDirection="desc"
+  matSortStart="desc"
+  (matSortChange)="paginator().firstPage()"
+>
+  <ng-container matColumnDef="percent">
+    <th mat-header-cell *matHeaderCellDef mat-sort-header>Together</th>
+    <td mat-cell *matCellDef="let pair">
+      {{ pair.percent }} %
+      <mat-progress-bar
+        [value]="pair.percent"
+        aria-hidden="true"
+      ></mat-progress-bar>
+    </td>
+  </ng-container>
+
+  <ng-container matColumnDef="together">
+    <th
+      mat-header-cell
+      *matHeaderCellDef
+      mat-sort-header
+      matTooltip="Commits that changed both files, of those that changed at least one. Commits with more than 30 analyzed files do not count."
+      matTooltipPosition="above"
+    >
+      Commits
+    </th>
+    <td mat-cell *matCellDef="let pair">
+      {{ pair.together }} of {{ pair.commits }}
+    </td>
+  </ng-container>
+
+  <ng-container matColumnDef="fileA">
+    <th mat-header-cell *matHeaderCellDef mat-sort-header start="asc">
+      File A
+    </th>
+    <td mat-cell *matCellDef="let pair" class="file">
+      {{ pair.fileA | fileName }}
+      <div class="folder">{{ pair.fileA | folderPath }}</div>
+    </td>
+  </ng-container>
+
+  <ng-container matColumnDef="fileB">
+    <th mat-header-cell *matHeaderCellDef mat-sort-header start="asc">
+      File B
+    </th>
+    <td mat-cell *matCellDef="let pair" class="file">
+      {{ pair.fileB | fileName }}
+      <div class="folder">{{ pair.fileB | folderPath }}</div>
+    </td>
+  </ng-container>
+
+  <tr mat-header-row *matHeaderRowDef="columns"></tr>
+  <tr mat-row *matRowDef="let row; columns: columns"></tr>
+  <tr *matNoDataRow>
+    <td class="no-rows" [attr.colspan]="columns.length">
+      {{ reasonForNoRows() }}
+    </td>
+  </tr>
+</table>
+
+<mat-paginator
+  [pageSize]="25"
+  [pageSizeOptions]="[25, 50, 100]"
+  showFirstLastButtons
+></mat-paginator>

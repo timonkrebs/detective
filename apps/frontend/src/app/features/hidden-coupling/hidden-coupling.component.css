@@ -1,0 +1,51 @@
+.min-together {
+  width: 150px;
+}
+
+.value {
+  display: inline-block;
+  min-width: 20px;
+  margin-left: 10px;
+  margin-right: 20px;
+}
+
+.words {
+  width: 200px;
+}
+
+/* Keeps the table in its place while the progress bar comes and goes */
+.loading {
+  height: 4px;
+}
+
+/* The columns keep their width, whatever the files are called */
+table {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 500px;
+}
+
+.mat-column-percent,
+.mat-column-together {
+  width: 112px;
+}
+
+.mat-column-percent mat-progress-bar {
+  width: 80px;
+  margin-top: 4px;
+}
+
+.file {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+
+.folder {
+  color: #757575;
+  font-size: 12px;
+}
+
+.no-rows {
+  padding: 16px;
+}

@@ -5,13 +5,15 @@ namespace Detective.Core.Analysis;
 /// <summary>Turns the analyzed files into a folder tree. Port of <c>folders.ts</c>.</summary>
 public static class FolderTree
 {
-    public static List<Folder> Build(IEnumerable<string> files)
+    /// <param name="modules">These are always in the tree: nobody could switch off one that is missing there.</param>
+    public static List<Folder> Build(IEnumerable<string> files, params IReadOnlyCollection<string> modules)
     {
         var paths = files.Select(file => file.Split('/')).ToList();
         var folders = Children(paths, depth: 0);
-        if (paths.Exists(parts => parts.Length == 1)) folders.Insert(0, new Folder { Name = ".", Path = "." });
+        if (modules.Contains(".") || paths.Exists(parts => parts.Length == 1))
+            folders.Insert(0, new Folder { Name = ".", Path = "." });
         // Start where the tree branches: a chain of single folders offers no choice.
-        while (folders is [{ Folders: [_] children }]) folders = children;
+        while (folders is [{ Folders: [_] children } folder] && !modules.Contains(folder.Path)) folders = children;
         return folders;
     }
 

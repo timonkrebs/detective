@@ -243,6 +243,15 @@ public class AnalyzerTests
     }
 
     [Fact]
+    public void Folder_tree_offers_every_module()
+    {
+        var files = new[] { "client/src/main.ts", "client/src/app/orders/order.ts" };
+
+        Assert.Equal("client", Assert.Single(FolderTree.Build(files, "client", "client/src/app/orders")).Path);
+        Assert.Equal(new[] { ".", "client" }, FolderTree.Build(files, ".").Select(folder => folder.Path));
+    }
+
+    [Fact]
     public void Change_coupling_links_modules_changed_together()
     {
         const string log =

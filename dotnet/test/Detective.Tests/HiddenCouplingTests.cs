@@ -31,7 +31,7 @@ public class HiddenCouplingTests
         var deps = new Dictionary<string, List<string>> { ["Map.cs"] = new(), ["Reduce.cs"] = new() };
         deps[user].Add(used);
 
-        Assert.Empty(HiddenCouplingAnalyzer.Calc(log, deps, new Config(), minTogether: 1, Limits.None));
+        Assert.Empty(HiddenCouplingAnalyzer.Calc(log, deps, new Config { Scopes = { "." } }, minTogether: 1, Limits.None));
     }
 
     [Fact]
@@ -101,9 +101,26 @@ public class HiddenCouplingTests
         Assert.Equal(1, Assert.Single(Calc(log, minTogether: 1, config, new Limits { LimitCommits = 2 })).Together);
     }
 
+    [Fact]
+    public void Only_files_in_a_module_count()
+    {
+        var files = new[] { "Api/Order.cs", "App/OrderPage.cs", "Tests/OrderTests.cs" };
+        var deps = files.ToDictionary(file => file, _ => new List<string>());
+        IEnumerable<string> Pairs(params string[] scopes) => HiddenCouplingAnalyzer
+            .Calc(Log(Commit("init", files)), deps, new Config { Scopes = scopes.ToList() }, minTogether: 1, Limits.None)
+            .Select(pair => $"{pair.FileA} {pair.FileB}");
+
+        Assert.Equal(3, Pairs("Api", "App", "Tests").Count());
+        Assert.Equal(new[] { "Api/Order.cs App/OrderPage.cs" }, Pairs("Api", "App"));
+        Assert.Empty(Pairs("Api"));
+        Assert.Empty(Pairs());
+    }
+
     private static List<HiddenCoupling> Calc(string log, int minTogether, Config? config = null, Limits? limits = null)
     {
+        config ??= new Config();
+        config.Scopes = new List<string> { "." };
         var deps = "Map.cs Reduce.cs Other.cs One.cs Two.cs".Split(' ').ToDictionary(file => file, _ => new List<string>());
-        return HiddenCouplingAnalyzer.Calc(log, deps, config ?? new Config(), minTogether, limits ?? Limits.None);
+        return HiddenCouplingAnalyzer.Calc(log, deps, config, minTogether, limits ?? Limits.None);
     }
 }

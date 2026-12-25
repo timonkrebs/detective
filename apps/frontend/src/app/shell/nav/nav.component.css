@@ -1,0 +1,6 @@
+/* In a narrow window, the menu takes a second line instead of squeezing its entries */
+.menu {
+  height: auto;
+  min-height: 64px;
+  flex-wrap: wrap;
+}

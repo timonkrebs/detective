@@ -10,6 +10,7 @@ export class StatusStore {
 
   private status = signal(initStatus);
   readonly commits = computed(() => this.status().commits);
+  readonly hiddenCoupling = computed(() => !!this.status().hiddenCoupling);
 
   load(): void {
     this.statusService.loadStatus().subscribe((status) => {

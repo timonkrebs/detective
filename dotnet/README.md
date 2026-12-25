@@ -28,8 +28,8 @@ For a .NET repository, **modules ("scopes") are auto-detected as the directories
 that contain a `.csproj`** — the natural unit of modularity in .NET — mirroring
 how the original inferred modules from an Nx/TypeScript workspace. Without projects,
 or with a single one in the root folder, they are the top-level folders. A file
-belongs to the module in the closest folder above it; the module `.` holds what is
-in no other one.
+belongs to the module in the closest folder above it; the module `.`, if there is
+one, holds what is in no other one.
 
 In **Angular code**, each project of an Angular or Nx workspace is a module, and so is each
 folder in its `src/app`. Folders that only group others, such as `features` or `pages`, are
@@ -55,7 +55,11 @@ not remind anyone who changes only one of them. Typical for an API and its clien
 DTO in C# and its counterpart in TypeScript. A pair of files counts when at least 5
 commits (adjustable) changed both, and these make up at least 20% of all commits that
 changed one or the other. Commits with more than 30 analyzed files say little about any
-two of them and do not count.
+two of them and do not count. Both files must be in a module. Files outside of all
+projects, such as shared source files, are in none unless their folder is added to `scopes`
+or selected in the tree of the web app. The files of a module that is switched off there
+belong to the one around it: to leave out a folder of an Angular application, switch off
+the modules around it, too.
 
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that
@@ -65,8 +69,9 @@ over the teams, aliases and log filters of an existing `.detective/config.json`.
 By default, `.cs` files are analyzed and, if there is Angular code, `.ts` files. Others,
 such as templates (`**/*.html`), can be added to `filter.files` in the configuration and
 then count for everything that is based on the git history, except for the hidden coupling.
-A `config.json` that already exists keeps its modules and files. To add Angular code to it,
-remove the entries `scopes` and `filter.files`: they are detected as long as they are missing.
+A `config.json` that already exists keeps its modules and files. To add new projects to it,
+remove the entry `scopes`, and for Angular code `filter.files` as well: they are detected as
+long as they are missing.
 
 ## Solution layout
 
@@ -253,8 +258,9 @@ MemoizR.
 existing Angular front end already speaks) and listens on **:3334** — the port
 `apps/frontend/proxy.conf.json` already targets. Both versions share the Angular app.
 Only its **Trend Analysis** page, which also leads to the X-Ray dialog, is not ported
-and says so. The app has no page for the hidden coupling, because the original backend
-does not offer that analysis.
+and says so. The page **Hidden Coupling**, on the other hand, appears only with this
+backend, because the original one does not offer that analysis. To see which parts of an
+API and its client belong together, enter `.cs .ts` as the filter there.
 
 ```bash
 # API only (analyzes the given repo); Swagger UI at http://localhost:3334/swagger
