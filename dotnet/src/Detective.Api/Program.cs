@@ -63,9 +63,10 @@ app.MapPost("/api/config", (HttpRequest req, Config config) =>
     Run(req, e => { e.SaveConfig(config); return new { }; }));
 
 // ---- Status & cache ---------------------------------------------------------
-// The Angular app has a page for the hidden coupling, but shows it only if the backend offers this
-// analysis: the original one does not.
-app.MapGet("/api/status", (HttpRequest req) => Run(req, e => new { commits = e.CommitCount(), hiddenCoupling = true }));
+// The Angular app has pages for the hidden coupling and the bugfix hotspots, but shows them only if the
+// backend offers these analyses: the original one does not.
+app.MapGet("/api/status", (HttpRequest req) =>
+    Run(req, e => new { commits = e.CommitCount(), hiddenCoupling = true, bugfixHotspots = true }));
 app.MapGet("/api/cache/log", (HttpRequest req) => Run(req, e => new { isStale = e.IsStale() }));
 app.MapMethods("/api/cache/log/update", new[] { "GET", "POST" },
     (HttpRequest req) => Run(req, e => { e.FillCache(); return new { }; }));

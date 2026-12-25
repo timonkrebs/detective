@@ -11,6 +11,7 @@ export class StatusStore {
   private status = signal(initStatus);
   readonly commits = computed(() => this.status().commits);
   readonly hiddenCoupling = computed(() => !!this.status().hiddenCoupling);
+  readonly bugfixHotspots = computed(() => !!this.status().bugfixHotspots);
 
   load(): void {
     this.statusService.loadStatus().subscribe((status) => {

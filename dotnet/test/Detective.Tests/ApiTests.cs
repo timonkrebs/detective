@@ -74,11 +74,11 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
     }
 
     [Fact]
-    public async Task The_status_offers_the_page_for_the_hidden_coupling()
+    public async Task The_status_offers_the_pages_that_only_this_backend_has()
     {
         using var repo = TempGitRepo.WithTwoProjects();
 
-        Assert.Equal("""{"commits":"1","hiddenCoupling":true}""", (await Get("status", repo.Path)).GetRawText());
+        Assert.Equal("""{"commits":"1","hiddenCoupling":true,"bugfixHotspots":true}""", (await Get("status", repo.Path)).GetRawText());
     }
 
     [Fact]

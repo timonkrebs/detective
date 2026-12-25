@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 
+import { BugfixHotspotsComponent } from './features/bugfix-hotspots/bugfix-hotspots.component';
 import { CouplingComponent } from './features/coupling/coupling.component';
 import { HiddenCouplingComponent } from './features/hidden-coupling/hidden-coupling.component';
 import { HotspotComponent } from './features/hotspot/hotspot.component';
@@ -8,8 +9,8 @@ import { TeamAlignmentComponent } from './features/team-alignment/team-alignment
 import { TrendAnalysisComponent } from './features/trend-analysis/trend-analysis.component';
 import { GraphTypeData } from './model/graph-type';
 import { AboutComponent } from './shell/about/about.component';
+import { ensureAnalysis } from './shell/analysis.guard';
 import { ensureCache } from './shell/cache.guard';
-import { ensureHiddenCoupling } from './shell/hidden-coupling.guard';
 
 export const routes: Routes = [
   {
@@ -45,6 +46,11 @@ export const routes: Routes = [
         component: HotspotCityComponent,
       },
       {
+        path: 'bugfix-hotspots',
+        canActivate: [ensureAnalysis('bugfixHotspots')],
+        component: BugfixHotspotsComponent,
+      },
+      {
         path: 'change-coupling',
         component: CouplingComponent,
         data: {
@@ -53,7 +59,7 @@ export const routes: Routes = [
       },
       {
         path: 'hidden-coupling',
-        canActivate: [ensureHiddenCoupling],
+        canActivate: [ensureAnalysis('hiddenCoupling')],
         component: HiddenCouplingComponent,
       },
       {

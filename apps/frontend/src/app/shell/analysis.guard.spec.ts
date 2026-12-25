@@ -6,23 +6,24 @@ import { of } from 'rxjs';
 import { StatusService } from '../data/status.service';
 import { Status } from '../model/status';
 
-import { ensureHiddenCoupling } from './hidden-coupling.guard';
+import { ensureAnalysis } from './analysis.guard';
 
 @Component({ standalone: true, template: '' })
 class PageComponent {}
 
-describe('ensureHiddenCoupling', () => {
-  it.each<[string, Status, string]>([
-    ['.NET', { commits: 1, hiddenCoupling: true }, '/hidden-coupling'],
-    ['original', { commits: 1 }, '/graph'],
-  ])('leads to a page the %s backend offers', async (_, status, url) => {
+describe('ensureAnalysis', () => {
+  it.each<[Status, string]>([
+    [{ commits: 1, bugfixHotspots: true }, '/bugfix-hotspots'],
+    [{ commits: 1, hiddenCoupling: true }, '/graph'],
+    [{ commits: 1 }, '/graph'],
+  ])('with the status %j, leads to %s', async (status, url) => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([
           { path: 'graph', component: PageComponent },
           {
-            path: 'hidden-coupling',
-            canActivate: [ensureHiddenCoupling],
+            path: 'bugfix-hotspots',
+            canActivate: [ensureAnalysis('bugfixHotspots')],
             component: PageComponent,
           },
         ]),
@@ -34,7 +35,7 @@ describe('ensureHiddenCoupling', () => {
     });
     const router = TestBed.inject(Router);
 
-    await router.navigateByUrl('/hidden-coupling');
+    await router.navigateByUrl('/bugfix-hotspots');
 
     expect(router.url).toBe(url);
   });

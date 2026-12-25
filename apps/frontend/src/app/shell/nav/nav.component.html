@@ -44,6 +44,15 @@
       <button mat-button routerLink="/hotspot-city" routerLinkActive="active">
         Hotspot City
       </button>
+      @if (bugfixHotspots()) {
+      <button
+        mat-button
+        routerLink="/bugfix-hotspots"
+        routerLinkActive="active"
+      >
+        Bugfix Hotspots
+      </button>
+      }
       <button
         mat-button
         routerLink="/change-coupling"
