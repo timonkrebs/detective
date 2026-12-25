@@ -53,18 +53,27 @@ public class BugfixHotspotTests
         Assert.Empty(Calc(Log(Commit(message, "Map.cs")), minFixes: 1));
 
     [Fact]
+    public void The_type_of_a_conventional_commit_decides()
+    {
+        var types = "fix feat feature doc docs test tests chore build ci style refactor perf revert hotfix".Split(' ');
+        var log = Log(types.Select(type => Commit($"{type}: fix it", $"{type}.cs")).ToArray());
+
+        Assert.Equal(new[] { "fix.cs", "hotfix.cs" }, Calc(log, minFixes: 1).Select(hotspot => hotspot.FileName));
+    }
+
+    [Fact]
     public void The_largest_share_comes_first_and_then_the_larger_number()
     {
         var log = Log(new[]
         {
             Repeat(2, "Fix", "Few.cs"),
-            Repeat(4, "change", "Few.cs"),
-            Repeat(3, "Fix", "Often.cs", "All.cs"),
-            Repeat(6, "change", "Often.cs"),
+            Repeat(1, "change", "Few.cs"),
+            Repeat(4, "Fix", "Often.cs", "All.cs"),
+            Repeat(2, "change", "Often.cs"),
         }.SelectMany(commits => commits).ToArray());
 
         Assert.Equal(
-            new[] { ("All.cs", 100, 3), ("Often.cs", 33, 3), ("Few.cs", 33, 2) },
+            new[] { ("All.cs", 100, 4), ("Often.cs", 67, 4), ("Few.cs", 67, 2) },
             Calc(log, minFixes: 1).Select(hotspot => (hotspot.FileName, hotspot.Percent, hotspot.Fixes.Count)));
 
         static IEnumerable<string> Repeat(int times, string subject, params string[] files) =>

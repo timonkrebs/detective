@@ -109,6 +109,9 @@ public class CliTests
         Assert.Contains(" 50%     1 of 2    commits  A/One.cs", output);
         Assert.DoesNotContain("Two.cs", output);
 
+        (_, output, _) = Run(repo.Path, "-a", "bugfix-hotspots", "--min-fixes", "1", "--limit-commits", "1");
+        Assert.Contains("100%     1 of 1    commits  A/One.cs", output);
+
         (_, output, _) = Run(repo.Path, "-a", "bugfix-hotspots", "--min-fixes", "1", "--module", "B");
         Assert.Contains("(none)", output);
 
