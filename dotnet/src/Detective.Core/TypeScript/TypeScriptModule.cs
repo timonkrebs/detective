@@ -61,7 +61,7 @@ internal sealed partial class TypeScriptModule
             else if (Is(i, "@"))
             {
                 if (depth == 0) _declarations.Add((i, null));
-                if (NameAt(i + 1) is "Component" or "Directive" or "Pipe" or "NgModule" && Is(i + 2, "(")) ReadDecorator(i + 1);
+                ReadDecorator(i + 1);
             }
             else if (depth == 0) ReadDeclaration(i);
         }
@@ -229,6 +229,10 @@ internal sealed partial class TypeScriptModule
 
     private void ReadDecorator(int i)
     {
+        if (Is(i + 1, ".")) i += 2; // import * as ng from '@angular/core'; @ng.Component()
+        var kind = Imported.GetValueOrDefault(NameAt(i)).Name ?? NameAt(i); // or import { Component as NgComponent }
+        if (kind is not ("Component" or "Directive" or "Pipe" or "NgModule") || !Is(i + 1, "(")) return;
+
         var (start, end) = (i + 2, EndOf(i + 1));
         var ofClass = end;
         while (ofClass < _tokens.Count && !Is(ofClass, "class")) ofClass++;
@@ -236,7 +240,7 @@ internal sealed partial class TypeScriptModule
         {
             File = _file,
             Name = NameAt(ofClass + 1),
-            IsModule = Is(i, "NgModule"),
+            IsModule = kind == "NgModule",
         };
         Classes.Add(angular);
 

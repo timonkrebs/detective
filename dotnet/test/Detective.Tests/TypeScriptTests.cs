@@ -411,6 +411,24 @@ public class TypeScriptTests
         Assert.Equal(new[] { "app/item.ts", "app/used.ts" }, deps["app/list.ts"]);
     }
 
+    [Theory]
+    [InlineData("import { Component as NgComponent, Directive as Dir, Pipe as NgPipe, NgModule as Module } from '@angular/core';", "NgComponent", "Dir", "NgPipe", "Module", true)]
+    [InlineData("import * as ng from '@angular/core';", "ng.Component", "ng.Directive", "ng.Pipe", "ng.NgModule", true)]
+    [InlineData("import { Widget as Component, Directive, Pipe, NgModule } from 'widgets';", "Component", "Directive", "Pipe", "NgModule", false)]
+    public void Decorators_can_be_imported_by_another_name(string import, string component, string directive, string pipe, string module, bool isAngular)
+    {
+        var deps = Analyze(
+            ("app/list.ts", $$$"""{{{import}}} @{{{component}}}({ template: '<b appBold>{{ a | price }}</b>' }) export class List { }"""),
+            ("app/bold.ts", $$"""{{import}} @{{directive}}({ selector: '[appBold]' }) export class Bold { }"""),
+            ("app/price.ts", $$"""{{import}} @{{pipe}}({ name: 'price' }) export class Price { }"""),
+            ("app/app.module.ts", $$"""
+                import { List } from './list'; import { Bold } from './bold'; import { Price } from './price'; {{import}}
+                @{{module}}({ declarations: [List, Bold, Price] }) export class AppModule { }
+                """));
+
+        Assert.Equal(isAngular ? new[] { "app/bold.ts", "app/price.ts" } : Array.Empty<string>(), deps["app/list.ts"]);
+    }
+
     /// <summary>The compiler of Angular gives the same answers.</summary>
     [Theory]
     [InlineData(true, "app-item, app-card", "<app-card></app-card>")]
