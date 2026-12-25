@@ -75,6 +75,76 @@ public sealed class DetectiveEngine
     public AggregatedHotspotsResult AggregatedHotspots(HotspotCriteria criteria, Limits? limits = null) =>
         new HotspotAnalyzer(RepoPath).AggregateHotspots(GetLog(), Config, criteria, limits ?? Limits.None);
 
+    /// <summary>
+    /// Compares the working tree with the commit where it split off from a branch: which files may
+    /// have been forgotten, and which new dependencies does <see cref="Model.Config.Forbidden"/> not allow?
+    /// </summary>
+    /// <param name="branch">The one the changes are meant for, e.g. <c>origin/main</c>.</param>
+    /// <param name="limits">How much of the history shows which files change together.</param>
+    public CheckResult Check(string branch, Limits? limits = null)
+    {
+        var config = Config;
+        var changes = new BranchChanges(RepoPath, branch);
+        var violations = FindViolations(config, changes);
+        return new CheckResult
+        {
+            Base = changes.Base,
+            IsHistoryIncomplete = changes.IsShallow,
+            MissingFiles = MissingFilesAnalyzer.Calc(
+                _git.GetMainLine(changes.Base), changes.Files, config, limits ?? Limits.None,
+                file => File.Exists(Path.Combine(RepoPath, file))),
+            Rules = config.Forbidden.Count,
+            NewViolations = violations[true].ToList(),
+            OldViolations = violations[false].ToList(),
+        };
+    }
+
+    /// <summary>
+    /// The violations that are new, and those that are not: a new rule must not hold up everyone
+    /// until the older code obeys it.
+    /// </summary>
+    private ILookup<bool, ForbiddenDependency> FindViolations(Config config, BranchChanges changes)
+    {
+        var violations = new List<ForbiddenDependency>();
+        if (config.Forbidden.Count > 0)
+        {
+            var deps = Deps(config);
+            var rules = new DependencyRules(config.Forbidden);
+            rules.EnsureTheyApplyTo(deps.Keys);
+            // Generated files that are not in git would be missing in the older state and seem new.
+            var files = changes.AllFiles();
+            violations = rules.FindViolations(deps).FindAll(v => files.Contains(v.File) && files.Contains(v.UsedFile));
+        }
+        var before = violations.Count > 0 ? ViolationsBefore(config, changes) : new HashSet<(string, string)>();
+        return violations.ToLookup(v => !before.Contains((v.File, v.UsedFile)));
+    }
+
+    /// <summary>The files and what they used although it was forbidden, under the names they have now.</summary>
+    private HashSet<(string File, string UsedFile)> ViolationsBefore(Config config, BranchChanges changes)
+    {
+        var temp = Directory.CreateTempSubdirectory("detective-");
+        try
+        {
+            var folder = Path.Combine(temp.FullName, "base");
+            changes.ExportBase(folder);
+
+            // Whoever renames a folder also has to change its rules. The old ones know the old name.
+            var oldRules = ConfigService.TryRead(Path.Combine(folder, _options.ConfigPath))?.Forbidden;
+            var rules = new DependencyRules(config.Forbidden.Concat(oldRules ?? new List<DependencyRule>()));
+            string Now(string file) => changes.Files.GetValueOrDefault(file, file);
+
+            // All files, because the filter may have changed, too. What was there before is not new.
+            return rules.FindViolations(RoslynDependencyAnalyzer.BuildDeps(folder, new[] { "**/*.cs" }))
+                .Select(v => (Now(v.File), Now(v.UsedFile)))
+                .ToHashSet();
+        }
+        finally
+        {
+            try { temp.Delete(recursive: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the system clears the folder */ }
+        }
+    }
+
     /// <summary>Roslyn x-ray over every analyzed C# file in the working tree.</summary>
     public List<CodeMetrics> CodeMetrics()
     {

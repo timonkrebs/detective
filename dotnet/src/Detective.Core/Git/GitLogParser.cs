@@ -8,7 +8,12 @@ public sealed class ParseOptions
 {
     public Limits Limits { get; set; } = Limits.None;
     public Filter? Filter { get; set; }
+    /// <summary>Old and new names of files that were renamed after the last commit in the log.</summary>
+    public Dictionary<string, string> NewNames { get; set; } = new();
 }
+
+/// <summary>A changed file, with its former name if it was renamed.</summary>
+internal sealed record FileChange(int Added, int Removed, string Path, string? OldPath);
 
 /// <summary>
 /// Reads the log of <see cref="GitLogProvider"/> commit by commit, newest first. Applies
@@ -16,8 +21,6 @@ public sealed class ParseOptions
 /// </summary>
 public static class GitLogParser
 {
-    private sealed record FileChange(int Added, int Removed, string Path, string? OldPath);
-
     public static void Parse(string log, Action<LogEntry> callback, ParseOptions? options = null)
     {
         options ??= new ParseOptions();
@@ -31,7 +34,7 @@ public static class GitLogParser
         var commits = ReadCommits(log);
         if (options.Limits.LimitCommits is int limit and > 0) commits = commits.Take(limit);
 
-        var currentNames = new Dictionary<string, string>();
+        var currentNames = new Dictionary<string, string>(options.NewNames);
         foreach (var (headerLine, files) in commits)
         {
             var body = files.ConvertAll(file => new LogBodyEntry
@@ -56,6 +59,15 @@ public static class GitLogParser
         }
     }
 
+    /// <summary>Reads what <c>git diff -z --numstat</c> prints: files in the same format as in the log.</summary>
+    internal static List<FileChange> ParseDiff(string diff)
+    {
+        var files = new List<FileChange>();
+        using var fields = Fields(diff).GetEnumerator();
+        while (fields.MoveNext()) files.Add(ReadFile(fields.Current, fields));
+        return files;
+    }
+
     /// <summary>
     /// A commit is its quoted header, followed by a line break and the changed files if there
     /// are any (a merge has none). NUL ends every file and separates the commits.
@@ -76,23 +88,23 @@ public static class GitLogParser
                 files = new List<FileChange>();
                 field = lines.Length > 1 ? lines[1] : string.Empty;
             }
-            if (field.Length == 0) continue;
-
-            var parts = field.Split('\t', 3);
-            int.TryParse(parts[0], out var added); // "-" for binary files
-            int.TryParse(parts[1], out var removed);
-            var path = parts[2];
-            string? oldPath = null;
-            if (path.Length == 0) // a renamed file: the old and the new name follow
-            {
-                fields.MoveNext();
-                oldPath = fields.Current;
-                fields.MoveNext();
-                path = fields.Current;
-            }
-            files.Add(new FileChange(added, removed, path, oldPath));
+            if (field.Length > 0) files.Add(ReadFile(field, fields));
         }
         if (header != null) yield return (header, files);
+    }
+
+    private static FileChange ReadFile(string field, IEnumerator<string> next)
+    {
+        var parts = field.Split('\t', 3);
+        int.TryParse(parts[0], out var added); // "-" for binary files
+        int.TryParse(parts[1], out var removed);
+        if (parts[2].Length > 0) return new FileChange(added, removed, parts[2], null);
+
+        // A renamed file: the old and the new name follow.
+        next.MoveNext();
+        var oldPath = next.Current;
+        next.MoveNext();
+        return new FileChange(added, removed, next.Current, oldPath);
     }
 
     private static IEnumerable<string> Fields(string log)

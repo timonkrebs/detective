@@ -64,6 +64,35 @@ public class ConfigAndCacheTests
         Assert.Equal(new[] { 1, 0 }, engine.ModuleInfo().FileCount);
     }
 
+    /// <summary>For example one under version control that only holds the rules for pull requests.</summary>
+    [Fact]
+    public void A_config_without_modules_always_knows_the_current_ones()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        var engine = new DetectiveEngine(new AnalysisOptions { Path = repo.Path });
+        repo.Write(DotnetConfig, """{ "forbidden": [{ "from": "A", "to": "B" }] }""");
+        Assert.Equal(new[] { "A", "B" }, engine.Config.Scopes);
+
+        repo.Write("C/C.csproj", "<Project />");
+        Assert.Equal(new[] { "A", "B", "C" }, engine.Config.Scopes);
+        Assert.Equal(new DependencyRule("A", "B"), Assert.Single(engine.Config.Forbidden));
+
+        repo.Write(DotnetConfig, """{ "scopes": [] }"""); // someone deselected all of them
+        Assert.Empty(engine.Config.Scopes);
+    }
+
+    [Fact]
+    public void An_incomplete_rule_is_reported()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write(DotnetConfig, """{ "forbidden": [{ "from": "A" }] }""");
+
+        var error = Assert.Throws<InvalidDataException>(() => new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).Config);
+
+        Assert.Contains("config.json is not a valid configuration", error.Message);
+        Assert.Contains("'to'", error.Message);
+    }
+
     /// <summary>For example the API and the WPF app, started for the first time in a repository.</summary>
     [Fact]
     public void Another_process_never_sees_a_half_written_config()

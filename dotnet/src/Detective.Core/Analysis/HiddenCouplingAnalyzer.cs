@@ -17,7 +17,7 @@ public static class HiddenCouplingAnalyzer
     private const int MinPercent = 20;
 
     /// <summary>Commits that change more files, such as a new code style, say nothing about any two of them.</summary>
-    private const int MaxFilesPerCommit = 30;
+    internal const int MaxFilesPerCommit = 30;
 
     /// <param name="deps">The files each C# file uses.</param>
     public static List<HiddenCoupling> Calc(

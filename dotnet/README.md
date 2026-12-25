@@ -61,6 +61,7 @@ dotnet/
     Detective.Wpf/         net10.0-windows  WPF/XAML shell (runs on Windows only).
   test/
     Detective.Tests/       net10.0          xUnit tests for Core, ViewModels, Api and Cli.
+  action.yml                                GitHub Action that checks pull requests with the Cli.
 ```
 
 `Core`, `ViewModels`, `Api`, `Cli` and the tests are plain `net10.0` and build/run
@@ -115,7 +116,7 @@ dotnet run --project src/Detective.Cli -- --path /path/to/repo --analysis all
 
 Useful options:
 `--analysis coupling|change-coupling|hidden-coupling|hotspots|team-alignment|code|all`,
-`--limit-commits N`, `--limit-months N`, `--min-score N`, `--min-together N`,
+`--check <branch>`, `--limit-commits N`, `--limit-months N`, `--min-score N`, `--min-together N`,
 `--metric McCabe|Length`, `--module <scope>`, `--by-user`, `--demo`, `--json`,
 `--fill-cache`. (`--help` for the full list.)
 
@@ -150,6 +151,70 @@ Example — analyzing the MemoizR repository itself (excerpt):
     1633       71     23  MemoizR.Tests/ReactiveTests.cs
     1394       34     41  MemoizR/MemoHandlR.cs
 ```
+
+### Checking a pull request
+
+`--check <branch>` looks only at what changed since the current branch left `<branch>`,
+including changes that are not committed yet. (`--check HEAD` looks at nothing but those.)
+
+```
+$ dotnet run --project src/Detective.Cli -- --path /path/to/repo --check origin/main
+
+== Possibly forgotten (changed file  ->  file that nearly always changes along) ==
+   94%    34 of 36   changes  src/ConcurrentMap.cs  ->  src/ConcurrentMapReduce.cs
+
+== New forbidden dependencies ==
+  src/Core/Engine.cs  ->  src/Web/Page.cs  (rule: src/Core -> src/{Api,Web})
+```
+
+**Possibly forgotten** is a file that at least 90% of the earlier changes to a changed file
+changed, too. There must have been 5 or more of them, and a merged pull request counts as
+one change. This is only a hint; it never makes the check fail. The limits are strict to
+keep hints rare: in the history of MemoizR, every 14th change to C# code would have gotten
+one. In return, only the most obvious cases are found. For hints about other languages, for
+example in a repository with Angular and .NET code, add their files to `filter.files` in
+the configuration.
+
+**Forbidden dependencies** break one of the rules in `.detective/dotnet/config.json`. If
+there are new ones, the exit code is 2. Older ones are only counted, so a rule can be
+introduced before all code follows it.
+
+```json
+{
+  "forbidden": [
+    { "from": "src/Core", "to": "src/{Api,Web}" },
+    { "from": "src/Plugins/*", "to": "src/Plugins/*" },
+    { "from": "!src/Data", "to": "src/Data/Internal" }
+  ]
+}
+```
+
+These rules say that the core knows neither the API nor the web project, that plugins do not
+use each other, and that only the data project uses its internals: `*` stands for any
+folder, and `!` for everything outside of one. A rule covers all subfolders, and a folder
+may always use itself. Rules also work within a project, where the compiler does not
+separate anything. A rule that cannot have any effect, for example because of a typo, is
+reported as an error.
+
+In GitHub Actions, the results appear in the pull request, as warnings and errors on the
+changed files:
+
+```yaml
+name: Detective
+on: pull_request
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the check needs the whole history
+      - uses: timonkrebs/detective/dotnet@main
+```
+
+For that, the configuration must be part of the repository (`git add -f` if `.detective`
+is ignored), but not the cache `.detective/dotnet/log`. It may consist of the rules alone:
+as long as it does not list any `scopes`, the modules are detected in each run.
 
 ### WPF app (Windows)
 

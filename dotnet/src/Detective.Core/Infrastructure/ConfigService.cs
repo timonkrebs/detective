@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Detective.Core.Model;
 
 namespace Detective.Core.Infrastructure;
@@ -19,6 +20,7 @@ public static class ConfigService
         WriteIndented = true,
         PropertyNameCaseInsensitive = true,
     };
+    private static readonly JsonNodeOptions NodeOptions = new() { PropertyNameCaseInsensitive = true };
 
     // Requests load the config in parallel, while another one may be saving it.
     private static readonly object FileAccess = new();
@@ -36,7 +38,10 @@ public static class ConfigService
                 }
             }
 
-            var config = Read(configPath);
+            var json = File.ReadAllText(configPath);
+            var config = Read(json, configPath);
+            // A file under version control may hold just the rules: a list of modules would become outdated there.
+            if (JsonNode.Parse(json, NodeOptions)?["scopes"] == null) config.Scopes = DetectScopes(repoPath);
             config.Scopes.Sort(StringComparer.Ordinal);
             return config;
         }
@@ -47,11 +52,18 @@ public static class ConfigService
         lock (FileAccess) AtomicFile.Write(configPath, JsonSerializer.Serialize(config, JsonOptions));
     }
 
-    private static Config Read(string configPath)
+    /// <summary>A configuration someone else is responsible for; null if it is missing or invalid.</summary>
+    public static Config? TryRead(string configPath)
+    {
+        try { return File.Exists(configPath) ? Read(File.ReadAllText(configPath), configPath) : null; }
+        catch (InvalidDataException) { return null; }
+    }
+
+    private static Config Read(string json, string configPath)
     {
         try
         {
-            return JsonSerializer.Deserialize<Config>(File.ReadAllText(configPath), JsonOptions) ?? new Config();
+            return JsonSerializer.Deserialize<Config>(json, JsonOptions) ?? new Config();
         }
         catch (JsonException e)
         {
@@ -61,7 +73,9 @@ public static class ConfigService
 
     private static Config CreateDefault(string repoPath)
     {
-        var shared = ReadTypeScriptConfig(repoPath);
+        // In a repository with Angular and .NET code both versions share the people, but not
+        // the modules: scopes and file filters of one make no sense for the other.
+        var shared = TryRead(Path.Combine(repoPath, TypeScriptConfig));
         return new Config
         {
             Scopes = DetectScopes(repoPath),
@@ -77,17 +91,6 @@ public static class ConfigService
             },
             Aliases = shared?.Aliases ?? new Dictionary<string, string>(),
         };
-    }
-
-    /// <summary>
-    /// In a repository with Angular and .NET code both versions share the people, but
-    /// not the modules: scopes and file filters of one make no sense for the other.
-    /// </summary>
-    private static Config? ReadTypeScriptConfig(string repoPath)
-    {
-        var path = Path.Combine(repoPath, TypeScriptConfig);
-        try { return File.Exists(path) ? Read(path) : null; }
-        catch (InvalidDataException) { return null; }
     }
 
     /// <summary>
