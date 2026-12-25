@@ -24,6 +24,7 @@ internal sealed class ModuleResolver
     private readonly Dictionary<string, PathMapping> _configurations = new();
     private readonly ILookup<string, PathMapping> _mappings;
     private readonly List<Package> _packages;
+    private readonly ILookup<string, string?> _libraries; // the entry files of Angular libraries, by folder
     private readonly ConcurrentDictionary<(string Folder, string Module), string?> _resolved = new();
 
     /// <param name="files">All TypeScript files of the repository.</param>
@@ -40,6 +41,9 @@ internal sealed class ModuleResolver
             .Select(package => new Package(package.Json.Text("name")!, PathUtils.Dirname(package.File),
                 new[] { "types", "typings", "main" }.Select(entry => package.Json.Text(entry)).OfType<string>().Concat(PackageEntries).ToList()))
             .ToList();
+        _libraries = configs["ng-package.json"]
+            .SelectMany(file => Read(file).Get("lib").Get("entryFile").Texts(), (file, entry) => (File: file, Entry: entry))
+            .ToLookup(library => PathUtils.Normalize(PathUtils.Dirname(library.File)), library => (string?)library.Entry);
         _mappings = configs["tsconfig"].ToLookup(PathUtils.Dirname, ReadConfiguration);
     }
 
@@ -83,7 +87,7 @@ internal sealed class ModuleResolver
         from package in _packages
         where package.Has(module)
         let path = package.PathOf(module)
-        let ofLibrary = Read(path + "/ng-package.json").Get("lib").Get("entryFile").Texts() // also in folders like "ui/testing"
+        let ofLibrary = _libraries[PathUtils.Normalize(path)] // also in folders like "ui/testing"
         from entry in ofLibrary.Concat(module == package.Name ? package.Entries : PackageEntries.Prepend(null))
         let found = Find(entry == null ? path : path + "/" + entry)
         where found != null
