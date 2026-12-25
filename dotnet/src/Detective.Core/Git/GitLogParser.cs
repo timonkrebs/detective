@@ -28,7 +28,7 @@ public static class GitLogParser
             options.Filter?.Files is { Count: > 0 } f ? f : new List<string> { "**/*.cs" });
         var logExcludes = options.Filter?.Logs ?? new List<string>();
         var dateLimit = options.Limits.LimitMonths is int months and > 0
-            ? DateTimeOffset.Now.AddMonths(-months)
+            ? DateTimeOffset.Now.AddMonths(-Math.Min(months, 12_000)) // there are no dates before the year 1
             : DateTimeOffset.UnixEpoch;
 
         var commits = ReadCommits(log);
@@ -122,8 +122,9 @@ public static class GitLogParser
 
     private static LogHeader ParseHeader(string line)
     {
-        var info = line.Split('\t')[0];
-        var parts = info.Split(',').ToList();
+        // The message follows after the address. A name can hold a tab as well, but no '>': Git removes it.
+        var end = line.IndexOf('\t', line.IndexOf(">,", StringComparison.Ordinal));
+        var parts = line[..end].Split(',').ToList();
         var iso = parts[^1];
         parts.RemoveAt(parts.Count - 1);
         var date = ToDate(iso);
@@ -131,7 +132,8 @@ public static class GitLogParser
         var userParts = fullUserName.Split('<');
         var userName = CleanUserName(userParts[0]);
         var email = userParts.Length > 1 ? CleanEmail(userParts[1]) : string.Empty;
-        return new LogHeader { UserName = userName, Email = email, Date = date };
+        var message = line[(end + 1)..^1]; // the quote at the end belongs to the format of the log
+        return new LogHeader { UserName = userName, Email = email, Date = date, Message = message };
     }
 
     private static DateTimeOffset ToDate(string iso)

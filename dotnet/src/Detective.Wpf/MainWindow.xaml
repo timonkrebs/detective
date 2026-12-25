@@ -56,7 +56,7 @@
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
                         <TextBlock Text="Min score:" VerticalAlignment="Center" />
-                        <Slider Width="220" Minimum="0" Maximum="500" Margin="8,0"
+                        <Slider Width="220" Minimum="0" Maximum="500" SmallChange="1" Margin="8,0"
                                 Value="{Binding MinScoreInput}" VerticalAlignment="Center" />
                         <TextBlock Text="{Binding MinScoreInput}" VerticalAlignment="Center" Width="40" />
                         <CheckBox Content="Use length metric (LOC) instead of McCabe"
@@ -78,6 +78,51 @@
                             <DataGridTextColumn Header="Changed lines" Binding="{Binding ChangedLines}" Width="110" />
                             <DataGridTextColumn Header="File" Binding="{Binding FileName}" Width="*" />
                         </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <TabItem Header="Bugfix Hotspots">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
+                        <TextBlock Text="Files with" VerticalAlignment="Center" />
+                        <Slider Width="220" Minimum="1" Maximum="20" SmallChange="1" Margin="8,0"
+                                Value="{Binding MinFixesInput}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding MinFixesInput, StringFormat='{}{0} or more bug fixes. Select a file to see them.'}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                    <!-- A file with many fixes can be higher than the window: this scrolls by pixels.
+                         But not sideways, or long messages would not wrap. -->
+                    <DataGrid ItemsSource="{Binding BugfixHotspots}" VirtualizingPanel.ScrollUnit="Pixel"
+                              HorizontalScrollBarVisibility="Disabled">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Bug fixes %" Binding="{Binding Percent, Mode=OneWay}" Width="100">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                        <Setter Property="Foreground"
+                                                Value="{Binding Percent, Mode=OneWay, Converter={StaticResource ScoreBrush}, ConverterParameter=30}" />
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Bug fixes" Binding="{Binding Fixes.Count, Mode=OneWay}" Width="90" />
+                            <DataGridTextColumn Header="Commits" Binding="{Binding Commits}" Width="80" />
+                            <DataGridTextColumn Header="File" Binding="{Binding FileName}" Width="*" />
+                        </DataGrid.Columns>
+                        <DataGrid.RowDetailsTemplate>
+                            <DataTemplate>
+                                <ItemsControl ItemsSource="{Binding Fixes}" Margin="100,4,8,8">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock TextWrapping="Wrap">
+                                                <Run Text="{Binding Date.LocalDateTime, StringFormat=yyyy-MM-dd, Mode=OneWay}" />
+                                                <Run Text="{Binding Message, Mode=OneWay}" />
+                                            </TextBlock>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </DataTemplate>
+                        </DataGrid.RowDetailsTemplate>
                     </DataGrid>
                 </DockPanel>
             </TabItem>
@@ -127,7 +172,7 @@
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8">
                         <TextBlock Text="Files that changed together in at least" VerticalAlignment="Center" />
-                        <Slider Width="220" Minimum="2" Maximum="50" Margin="8,0"
+                        <Slider Width="220" Minimum="2" Maximum="50" SmallChange="1" Margin="8,0"
                                 Value="{Binding MinTogetherInput}" VerticalAlignment="Center" />
                         <TextBlock Text="{Binding MinTogetherInput, StringFormat='{}{0} commits, although neither uses the other'}"
                                    VerticalAlignment="Center" />

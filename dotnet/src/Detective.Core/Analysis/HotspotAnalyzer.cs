@@ -126,11 +126,11 @@ public sealed class HotspotAnalyzer
     }
 
     /// <summary>Selects the files of a module; any other folder can be given as well.</summary>
-    private static Func<string, bool> ModuleFilter(string module, List<string> scopes)
+    internal static Func<string, bool> ModuleFilter(string module, List<string> scopes)
     {
         if (string.IsNullOrEmpty(module)) return _ => true;
 
-        var folder = PathUtils.NormalizeFolder(module);
+        var folder = PathUtils.NormalizeFolder(PathUtils.ToPosix(module));
         var index = scopes.FindIndex(scope => PathUtils.NormalizeFolder(scope) == folder);
         if (index < 0) return file => file.StartsWith(folder, StringComparison.Ordinal);
 

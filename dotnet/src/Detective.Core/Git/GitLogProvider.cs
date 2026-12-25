@@ -16,9 +16,11 @@ public sealed class GitLogProvider
     // With -z, Git prints file names as they are, and the old and the new one of renamed files.
     // Otherwise it escapes umlauts and joins both names in a way that cannot always be undone.
     // The ISO-8601 author date (%aI) keeps date parsing culture-invariant on .NET.
+    // The options in the first line override settings of the user, such as log.showRoot.
     private static readonly string[] LogCommand =
     {
-        "log", "-z", "--find-renames", "--numstat", "--pretty=format:\"%an <%ae>,%aI%x09%s\"",
+        "log", "--no-show-signature", "--encoding=UTF-8", "--root",
+        "-z", "--find-renames", "--numstat", "--pretty=format:\"%an <%ae>,%aI%x09%s\"",
     };
 
     // One per repository, shared by all engines: whoever comes first fills the cache.
@@ -70,13 +72,14 @@ public sealed class GitLogProvider
     /// The log up to a commit, with everything a merged branch brought along as one change. The
     /// commits of the branch itself are left out. Not cached.
     /// </summary>
-    public string GetMainLine(string commit) => Git(LogCommand.Append("--first-parent").Append("-m").Append(commit).ToArray());
+    public string GetMainLine(string commit) =>
+        Git(["-c", "log.diffMerges=separate", .. LogCommand, "--first-parent", "-m", commit]); // what -m shows is a setting, too
 
     /// <summary>Force a cache fill (used by the CLI <c>--fill-cache</c> switch).</summary>
     public void FillCache() => GetLog(forceRefresh: true);
 
     /// <summary>What the cached log depends on. Stored as the first line of the cache file.</summary>
-    private string CacheKey() => Git("log", "-1", "--format=%H").Trim() + " " + string.Join(' ', LogCommand);
+    private string CacheKey() => Git("log", "--no-show-signature", "-1", "--format=%H").Trim() + " " + string.Join(' ', LogCommand);
 
     /// <summary>The cached log, or null when it is missing or was written for another key.</summary>
     private StreamReader? OpenCache(string key)

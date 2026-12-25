@@ -1,0 +1,21 @@
+.min-fixes {
+  width: 150px;
+}
+
+.mat-column-fixes {
+  width: 112px;
+}
+
+/* An open list of fixes must not move the other cells away from its start */
+td {
+  vertical-align: baseline;
+}
+
+summary {
+  cursor: pointer;
+}
+
+ul {
+  margin: 0;
+  padding-left: 16px;
+}

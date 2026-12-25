@@ -17,7 +17,8 @@ public class CliTests
     [InlineData("--metric 1", "--metric must be one of McCabe, Length, not '1'")]
     [InlineData("--check --json", "--check needs a value")]
     [InlineData("--min-together 0", "--min-together needs a whole number from 1 on, not '0'")]
-    [InlineData("--analysis hotspot", "--analysis must be one of coupling, change-coupling, hidden-coupling, hotspots")]
+    [InlineData("--min-fixes 0", "--min-fixes needs a whole number from 1 on, not '0'")]
+    [InlineData("--analysis hotspot", "--analysis must be one of coupling, change-coupling, hidden-coupling, hotspots, bugfix-hotspots,")]
     public void Wrong_arguments_are_reported(string arguments, string expected)
     {
         var (exitCode, output, error) = Run(arguments.Split(' '));
@@ -49,7 +50,7 @@ public class CliTests
 
         using var all = Json("--path", repo.Path, "--json");
         Assert.Equal(
-            new[] { "Coupling", "ChangeCoupling", "HiddenCoupling", "TeamAlignment", "Hotspots", "Code" },
+            new[] { "Coupling", "ChangeCoupling", "HiddenCoupling", "TeamAlignment", "Hotspots", "BugfixHotspots", "Code" },
             all.RootElement.EnumerateObject().Select(result => result.Name));
 
         using var one = Json(repo.Path, "--json", "-a", "Hotspots", "-m", "B");
@@ -93,6 +94,28 @@ public class CliTests
         Assert.Contains(" 50%     1 of 2    commits  A/One.cs  <->  B/Two.cs", output);
 
         (_, output, _) = Run(repo.Path, "-a", "hidden-coupling");
+        Assert.DoesNotContain("One.cs", output);
+        Assert.Contains("(none)", output);
+    }
+
+    [Fact]
+    public void Bugfix_hotspots_are_shown_from_the_given_number_of_fixes_on()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write("A/One.cs", "class One { int next; }");
+        repo.Commit("Fix the next one");
+
+        var (_, output, _) = Run(repo.Path, "-a", "bugfix-hotspots", "--min-fixes", "1");
+        Assert.Contains(" 50%     1 of 2    commits  A/One.cs", output);
+        Assert.DoesNotContain("Two.cs", output);
+
+        (_, output, _) = Run(repo.Path, "-a", "bugfix-hotspots", "--min-fixes", "1", "--limit-commits", "1");
+        Assert.Contains("100%     1 of 1    commits  A/One.cs", output);
+
+        (_, output, _) = Run(repo.Path, "-a", "bugfix-hotspots", "--min-fixes", "1", "--module", "B");
+        Assert.Contains("(none)", output);
+
+        (_, output, _) = Run(repo.Path, "-a", "bugfix-hotspots");
         Assert.DoesNotContain("One.cs", output);
         Assert.Contains("(none)", output);
     }

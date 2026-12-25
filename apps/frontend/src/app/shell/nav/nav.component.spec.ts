@@ -12,11 +12,12 @@ import { Status } from '../../model/status';
 import { NavComponent } from './nav.component';
 
 describe('NavComponent', () => {
-  it.each<[Status, boolean]>([
-    [{ commits: 1, hiddenCoupling: true }, true],
-    [{ commits: 1 }, false],
+  it.each<[Status, string[]]>([
+    [{ commits: 1 }, []],
+    [{ commits: 1, hiddenCoupling: true }, ['Hidden Coupling']],
+    [{ commits: 1, bugfixHotspots: true }, ['Bugfix Hotspots']],
   ])(
-    'with the status %j, offers the hidden coupling: %s',
+    'with the status %j, offers these additional pages: %j',
     (status, offered) => {
       TestBed.configureTestingModule({
         imports: [NavComponent],
@@ -37,7 +38,9 @@ describe('NavComponent', () => {
 
       const menu = fixture.nativeElement.querySelector('.menu').textContent;
       expect(menu).toContain('Change Coupling');
-      expect(menu.includes('Hidden Coupling')).toBe(offered);
+      expect(menu.match(/Hidden Coupling|Bugfix Hotspots/g) ?? []).toEqual(
+        offered
+      );
     }
   );
 });

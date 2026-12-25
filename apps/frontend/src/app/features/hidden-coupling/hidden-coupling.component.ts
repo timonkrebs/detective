@@ -9,20 +9,18 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSliderModule } from '@angular/material/slider';
 import { MatSort, MatSortModule } from '@angular/material/sort';
 import { MatTableDataSource, MatTableModule } from '@angular/material/table';
-import {
-  MAT_TOOLTIP_DEFAULT_OPTIONS,
-  MatTooltipDefaultOptions,
-  MatTooltipModule,
-} from '@angular/material/tooltip';
+import { MatTooltipModule } from '@angular/material/tooltip';
 import { combineLatest, startWith } from 'rxjs';
 
 import { LimitsStore } from '../../data/limits.store';
 import { StatusStore } from '../../data/status.store';
 import { HiddenCoupling } from '../../model/hidden-coupling';
 import { Limits } from '../../model/limits';
+import { clickThroughTooltips } from '../../ui/click-through-tooltips';
 import { FileNamePipe } from '../../ui/file-name.pipe';
 import { FolderPathPipe } from '../../ui/folder-path.pipe';
 import { LimitsComponent } from '../../ui/limits/limits.component';
+import { containsAllWords } from '../../utils/contains-all-words';
 import { debounceTimeSkipFirst } from '../../utils/debounce';
 import { EventService } from '../../utils/event.service';
 
@@ -30,15 +28,6 @@ import {
   HiddenCouplingFilter,
   HiddenCouplingStore,
 } from './hidden-coupling.store';
-
-// The help text of a column opens over the slider. The mouse must get through
-// it, because the text would stay open for as long as the mouse is on it.
-const TOOLTIP_OPTIONS: MatTooltipDefaultOptions = {
-  showDelay: 0,
-  hideDelay: 0,
-  touchendHideDelay: 1500,
-  disableTooltipInteractivity: true,
-};
 
 @Component({
   selector: 'app-hidden-coupling',
@@ -58,11 +47,9 @@ const TOOLTIP_OPTIONS: MatTooltipDefaultOptions = {
     FolderPathPipe,
     LimitsComponent,
   ],
-  providers: [
-    { provide: MAT_TOOLTIP_DEFAULT_OPTIONS, useValue: TOOLTIP_OPTIONS },
-  ],
+  providers: [clickThroughTooltips],
   templateUrl: './hidden-coupling.component.html',
-  styleUrl: './hidden-coupling.component.css',
+  styleUrls: ['../../ui/file-table.css', './hidden-coupling.component.css'],
 })
 export class HiddenCouplingComponent {
   private statusStore = inject(StatusStore);
@@ -101,7 +88,9 @@ export class HiddenCouplingComponent {
   });
 
   constructor() {
-    this.dataSource.filterPredicate = containsAllWords;
+    // ".cs .ts" finds the pairs of a C# and a TypeScript file.
+    this.dataSource.filterPredicate = (pair, words) =>
+      containsAllWords(`${pair.fileA} ${pair.fileB}`, words);
 
     effect(() => {
       this.dataSource.sort = this.sort();
@@ -132,13 +121,4 @@ export class HiddenCouplingComponent {
   updateLimits(limits: Limits): void {
     this.limitsStore.updateLimits(limits);
   }
-}
-
-// ".cs .ts" finds the pairs of a C# and a TypeScript file.
-function containsAllWords(pair: HiddenCoupling, words: string): boolean {
-  const files = `${pair.fileA} ${pair.fileB}`.toLowerCase();
-  return words
-    .toLowerCase()
-    .split(' ')
-    .every((word) => files.includes(word));
 }

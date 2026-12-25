@@ -83,6 +83,11 @@ public sealed class DetectiveEngine
     public AggregatedHotspotsResult AggregatedHotspots(HotspotCriteria criteria, Limits? limits = null) =>
         new HotspotAnalyzer(RepoPath).AggregateHotspots(GetLog(), Config, criteria, limits ?? Limits.None);
 
+    /// <summary>The files where the largest share of the changes fixed a bug come first.</summary>
+    public List<BugfixHotspot> BugfixHotspots(
+        int minFixes = BugfixHotspotAnalyzer.DefaultMinFixes, string module = "", Limits? limits = null) =>
+        BugfixHotspotAnalyzer.Calc(GetLog(), Config, minFixes, module, limits ?? Limits.None, Exists);
+
     /// <summary>
     /// Compares the working tree with the commit where it split off from a branch: which files may
     /// have been forgotten, and which new dependencies does <see cref="Model.Config.Forbidden"/> not allow?
@@ -99,13 +104,14 @@ public sealed class DetectiveEngine
             Base = changes.Base,
             IsHistoryIncomplete = changes.IsShallow,
             MissingFiles = MissingFilesAnalyzer.Calc(
-                _git.GetMainLine(changes.Base), changes.Files, config, limits ?? Limits.None,
-                file => File.Exists(Path.Combine(RepoPath, file))),
+                _git.GetMainLine(changes.Base), changes.Files, config, limits ?? Limits.None, Exists),
             Rules = config.Forbidden.Count,
             NewViolations = violations[true].ToList(),
             OldViolations = violations[false].ToList(),
         };
     }
+
+    private bool Exists(string file) => File.Exists(Path.Combine(RepoPath, file));
 
     /// <summary>
     /// The violations that are new, and those that are not: a new rule must not hold up everyone

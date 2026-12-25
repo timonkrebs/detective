@@ -40,5 +40,7 @@ export class NavComponent {
   isHandset = toSignal(this.isHandset$);
   sidenavWidth = signal(350);
 
-  hiddenCoupling = inject(StatusStore).hiddenCoupling;
+  private statusStore = inject(StatusStore);
+  hiddenCoupling = this.statusStore.hiddenCoupling;
+  bugfixHotspots = this.statusStore.bugfixHotspots;
 }

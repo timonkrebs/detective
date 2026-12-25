@@ -28,14 +28,14 @@ DetectiveEngine EngineFor(HttpRequest req)
     return engines.GetOrAdd(key, p => new DetectiveEngine(new AnalysisOptions { Path = p }));
 }
 
-static Limits LimitsFrom(HttpRequest req)
-{
-    int? Pos(string name) => int.TryParse(req.Query[name], out var v) && v > 0 ? v : null;
-    return new Limits { LimitCommits = Pos("limitCommits"), LimitMonths = Pos("limitMonths") };
-}
+static int? Positive(HttpRequest req, string name) => int.TryParse(req.Query[name], out var n) && n > 0 ? n : null;
 
-static int MinTogetherFrom(HttpRequest req) =>
-    int.TryParse(req.Query["minTogether"], out var n) && n > 0 ? n : HiddenCouplingAnalyzer.DefaultMinTogether;
+static Limits LimitsFrom(HttpRequest req) =>
+    new() { LimitCommits = Positive(req, "limitCommits"), LimitMonths = Positive(req, "limitMonths") };
+
+static int MinTogetherFrom(HttpRequest req) => Positive(req, "minTogether") ?? HiddenCouplingAnalyzer.DefaultMinTogether;
+
+static int MinFixesFrom(HttpRequest req) => Positive(req, "minFixes") ?? BugfixHotspotAnalyzer.DefaultMinFixes;
 
 static HotspotCriteria CriteriaFrom(HttpRequest req) => new()
 {
@@ -63,9 +63,10 @@ app.MapPost("/api/config", (HttpRequest req, Config config) =>
     Run(req, e => { e.SaveConfig(config); return new { }; }));
 
 // ---- Status & cache ---------------------------------------------------------
-// The Angular app has a page for the hidden coupling, but shows it only if the backend offers this
-// analysis: the original one does not.
-app.MapGet("/api/status", (HttpRequest req) => Run(req, e => new { commits = e.CommitCount(), hiddenCoupling = true }));
+// The Angular app has pages for the hidden coupling and the bugfix hotspots, but shows them only if the
+// backend offers these analyses: the original one does not.
+app.MapGet("/api/status", (HttpRequest req) =>
+    Run(req, e => new { commits = e.CommitCount(), hiddenCoupling = true, bugfixHotspots = true }));
 app.MapGet("/api/cache/log", (HttpRequest req) => Run(req, e => new { isStale = e.IsStale() }));
 app.MapMethods("/api/cache/log/update", new[] { "GET", "POST" },
     (HttpRequest req) => Run(req, e => { e.FillCache(); return new { }; }));
@@ -81,6 +82,8 @@ app.MapGet("/api/team-alignment", (HttpRequest req) =>
 app.MapGet("/api/hotspots", (HttpRequest req) => Run(req, e => e.Hotspots(CriteriaFrom(req), LimitsFrom(req))));
 app.MapGet("/api/hotspots/aggregated", (HttpRequest req) =>
     Run(req, e => e.AggregatedHotspots(CriteriaFrom(req), LimitsFrom(req))));
+app.MapGet("/api/bugfix-hotspots", (HttpRequest req) =>
+    Run(req, e => e.BugfixHotspots(MinFixesFrom(req), req.Query["module"].ToString(), LimitsFrom(req))));
 app.MapGet("/api/code", (HttpRequest req) => Run(req, e => e.CodeMetrics()));
 
 // ---- Not ported: trend analysis and its x-ray dialog ------------------------

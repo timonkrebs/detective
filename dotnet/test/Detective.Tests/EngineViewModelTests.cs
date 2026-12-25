@@ -147,6 +147,29 @@ public class EngineViewModelTests
     }
 
     [Fact]
+    public async Task ViewModel_shows_bugfix_hotspots_from_the_chosen_number_of_fixes_on()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write("A/One.cs", "class One { int next; }");
+        repo.Commit("Fix it");
+        var vm = new DetectiveViewModel { RepoPathInput = repo.Path };
+        await vm.AnalyzeAsync();
+        Assert.Empty(vm.BugfixHotspots);
+        var hotspots = vm.Hotspots;
+
+        vm.MinFixesInput = 1;
+        await WaitUntil(() => vm.BugfixHotspots is [{ FileName: "A/One.cs", Fixes: [{ Message: "Fix it" }], Commits: 2 }]);
+        Assert.Same(hotspots, vm.Hotspots);
+
+        vm.LimitCommits = 1;
+        await WaitUntil(() => vm.BugfixHotspots is [{ Commits: 1 }]);
+
+        vm.RepoPathInput = Path.Combine(repo.Path, "missing");
+        await vm.AnalyzeAsync();
+        Assert.Empty(vm.BugfixHotspots);
+    }
+
+    [Fact]
     public async Task ViewModel_shows_the_real_authors()
     {
         using var repo = BuildSampleRepo();
@@ -210,7 +233,7 @@ public class EngineViewModelTests
 
             // The static analyses do not need the git log.
             await Analyze(noCommits.Path);
-            Assert.StartsWith("Hotspots, Change Coupling, Team Alignment, Hidden Coupling failed: ", vm.Status);
+            Assert.StartsWith("Hotspots, Bugfix Hotspots, Change Coupling, Team Alignment, Hidden Coupling failed: ", vm.Status);
             Assert.Empty(vm.Hotspots.Hotspots);
             Assert.Empty(vm.TeamRows);
             Assert.Equal(new[] { "ProjC" }, vm.Modules);

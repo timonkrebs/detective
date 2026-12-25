@@ -52,11 +52,33 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
     }
 
     [Fact]
-    public async Task The_status_offers_the_page_for_the_hidden_coupling()
+    public async Task Bugfix_hotspots_name_the_fixes_and_take_a_minimum_number_of_them()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write("A/One.cs", "class One { int next; }");
+        repo.Git("commit", "-q", "-a", "-m", "Fix \"next\"", "--date", "2025-01-31T12:00:00+0100");
+
+        Assert.Empty((await Get("bugfix-hotspots", repo.Path)).EnumerateArray());
+        Assert.Empty((await Get("bugfix-hotspots", repo.Path, "&minFixes=1&module=B")).EnumerateArray());
+
+        var hotspot = Assert.Single((await Get("bugfix-hotspots", repo.Path, "&minFixes=1")).EnumerateArray());
+        Assert.Equal(
+            """{"fileName":"A/One.cs","commits":2,"fixes":[{"date":"2025-01-31T12:00:00+01:00","message":"Fix \"next\""}],"percent":50}""",
+            hotspot.GetRawText());
+
+        hotspot = Assert.Single((await Get("bugfix-hotspots", repo.Path, "&minFixes=1&limitCommits=1")).EnumerateArray());
+        Assert.Equal(1, hotspot.GetProperty("commits").GetInt32());
+
+        File.Delete(Path.Combine(repo.Path, "A/One.cs"));
+        Assert.Empty((await Get("bugfix-hotspots", repo.Path, "&minFixes=1")).EnumerateArray());
+    }
+
+    [Fact]
+    public async Task The_status_offers_the_pages_that_only_this_backend_has()
     {
         using var repo = TempGitRepo.WithTwoProjects();
 
-        Assert.Equal("""{"commits":"1","hiddenCoupling":true}""", (await Get("status", repo.Path)).GetRawText());
+        Assert.Equal("""{"commits":"1","hiddenCoupling":true,"bugfixHotspots":true}""", (await Get("status", repo.Path)).GetRawText());
     }
 
     [Fact]
@@ -78,7 +100,8 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
         try
         {
             foreach (var route in new[] { "config", "status", "cache/log", "cache/log/update", "modules", "folders", "coupling",
-                         "change-coupling", "hidden-coupling", "team-alignment", "hotspots", "hotspots/aggregated", "code" })
+                         "change-coupling", "hidden-coupling", "team-alignment", "hotspots", "hotspots/aggregated",
+                         "bugfix-hotspots", "code" })
             {
                 foreach (var path in new[] { folder.FullName, Path.Combine(folder.FullName, "missing") })
                 {

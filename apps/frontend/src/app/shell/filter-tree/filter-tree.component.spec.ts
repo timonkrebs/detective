@@ -70,6 +70,17 @@ describe('FilterTreeComponent', () => {
     }
   });
 
+  it('leaves the focus where it is when the folders arrive', async () => {
+    const field = document.body.appendChild(document.createElement('input'));
+    field.focus();
+
+    setup('Api');
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(document.activeElement).toBe(field);
+    field.remove();
+  });
+
   it('keeps the module around a folder that replaces others', () => {
     setup('Web', 'Web/src/app/orders', 'Web/src/app/users');
 

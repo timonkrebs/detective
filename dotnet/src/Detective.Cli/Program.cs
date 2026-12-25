@@ -55,6 +55,7 @@ static void Analyze(CliOptions options)
     if (Wanted("hidden-coupling")) writer.HiddenCoupling(engine.HiddenCoupling(options.MinTogether, limits));
     if (Wanted("team-alignment")) writer.TeamAlignment(engine.TeamAlignment(options.ByUser, limits));
     if (Wanted("hotspots")) writer.Hotspots(engine.Hotspots(criteria, limits));
+    if (Wanted("bugfix-hotspots")) writer.BugfixHotspots(engine.BugfixHotspots(options.MinFixes, options.Module, limits));
     if (Wanted("code")) writer.Code(engine.CodeMetrics());
     writer.Finish();
 }
@@ -69,6 +70,7 @@ internal sealed class CliOptions
     public int LimitMonths;
     public int MinScore;
     public int MinTogether = HiddenCouplingAnalyzer.DefaultMinTogether;
+    public int MinFixes = BugfixHotspotAnalyzer.DefaultMinFixes;
     public ComplexityMetric Metric = ComplexityMetric.McCabe;
     public string Module = string.Empty;
     public bool ByUser;
@@ -88,13 +90,15 @@ internal sealed class CliOptions
             {
                 case "--path" or "-p": o.Path = Value(args, ref i); break;
                 case "--analysis" or "-a":
-                    o.Analysis = OneOf(args, ref i, "coupling", "change-coupling", "hidden-coupling", "hotspots", "team-alignment", "code", "all");
+                    o.Analysis = OneOf(args, ref i, "coupling", "change-coupling", "hidden-coupling", "hotspots", "bugfix-hotspots",
+                        "team-alignment", "code", "all");
                     break;
                 case "--check" or "-c": o.Check = Value(args, ref i); break;
                 case "--limit-commits": o.LimitCommits = Number(args, ref i, min: 0); break;
                 case "--limit-months": o.LimitMonths = Number(args, ref i, min: 0); break;
                 case "--min-score": o.MinScore = Number(args, ref i, min: -1); break;
                 case "--min-together": o.MinTogether = Number(args, ref i, min: 1); break;
+                case "--min-fixes": o.MinFixes = Number(args, ref i, min: 1); break;
                 case "--metric": o.Metric = Enum.Parse<ComplexityMetric>(OneOf(args, ref i, Enum.GetNames<ComplexityMetric>())); break;
                 case "--module" or "-m": o.Module = Value(args, ref i); break;
                 case "--by-user": o.ByUser = true; break;
@@ -140,8 +144,8 @@ internal sealed class CliOptions
 
               -p, --path <dir>        Repository to analyze (default: current dir)
               -a, --analysis <name>   coupling | change-coupling | hidden-coupling |
-                                      hotspots | team-alignment | code | all
-                                      (default: all)
+                                      hotspots | bugfix-hotspots | team-alignment |
+                                      code | all (default: all)
               -c, --check <branch>    Check what changed since the current branch left
                                       <branch>, such as origin/main, instead: were
                                       files forgotten that nearly always change along,
@@ -153,8 +157,10 @@ internal sealed class CliOptions
                                       -1 includes files that no longer exist)
                   --min-together <n>  Hidden coupling threshold: commits that changed
                                       both files (default: 5)
+                  --min-fixes <n>     Bugfix hotspot threshold: commits that fixed a
+                                      bug in the file (default: 3)
                   --metric <m>        McCabe | Length  (hotspot complexity)
-              -m, --module <scope>    Restrict hotspots to a module/scope
+              -m, --module <scope>    Restrict both kinds of hotspots to a module/scope
                   --by-user           Team alignment broken down by user
                   --demo              Anonymize authors with demo users
                   --fill-cache        Force-refresh the git log cache
@@ -264,6 +270,14 @@ internal sealed class ResultWriter
         foreach (var h in r.Hotspots.Take(25))
             Console.WriteLine($"  {h.Score,6}  {h.Commits,7}  {h.Complexity,5}  {h.FileName}");
         if (r.Hotspots.Count == 0) Console.WriteLine("  (none)");
+    }
+
+    public void BugfixHotspots(List<BugfixHotspot> files)
+    {
+        if (!Table("BugfixHotspots", "Bugfix hotspots (a large share of the changes fixed a bug)", files)) return;
+        foreach (var file in files.Take(25))
+            Console.WriteLine($"  {file.Percent,3}%  {file.Fixes.Count,4} of {file.Commits,-4} commits  {file.FileName}");
+        if (files.Count == 0) Console.WriteLine("  (none)");
     }
 
     public void Code(List<CodeMetrics> metrics)

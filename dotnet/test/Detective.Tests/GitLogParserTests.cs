@@ -11,25 +11,27 @@ public class GitLogParserTests
     public void Parses_headers_bodies_and_dates()
     {
         const string log =
-            "\"Doe, Jane <jane@x.io>,2024-03-02T12:00:00+00:00\tfeat: a\"\n" +
+            "\"Doe,\tJane <jane@x.io>,2024-03-02T12:00:00+00:00\tfeat: a\"\n" +
             "10\t2\tsrc/a/File.cs\0" +
             "-\t-\tsrc/b/Other.cs\0" +
             "\0" +
-            "\"John <john@x.io>,2024-03-01T12:00:00Z\trefactor\"\n" + // how newer versions of Git write UTC
+            "\"John <john@x.io>,2024-03-01T12:00:00Z\tsay \"hello\"\tand \"bye\"\"\n" + // how newer versions of Git write UTC
             "2\t0\tsrc/a/File.cs\0";
 
         var entries = Parse(log);
 
         Assert.Equal(2, entries.Count);
         var first = entries[0];
-        Assert.Equal("Doe, Jane", first.Header.UserName);
+        Assert.Equal("Doe,\tJane", first.Header.UserName);
         Assert.Equal("jane@x.io", first.Header.Email);
         Assert.Equal(new DateTimeOffset(2024, 3, 2, 12, 0, 0, TimeSpan.Zero), first.Header.Date);
+        Assert.Equal("feat: a", first.Header.Message);
         Assert.Equal(
             new[] { ("src/a/File.cs", 10, 2), ("src/b/Other.cs", 0, 0) }, // binary files have no line numbers
             first.Body.Select(b => (b.Path, b.LinesAdded, b.LinesRemoved)));
         Assert.Equal("John", entries[1].Header.UserName);
         Assert.Equal(first.Header.Date.AddDays(-1), entries[1].Header.Date);
+        Assert.Equal("say \"hello\"\tand \"bye\"", entries[1].Header.Message);
     }
 
     [Fact]
@@ -109,6 +111,7 @@ public class GitLogParserTests
     [InlineData(1, 1)]
     [InlineData(0, 2)]
     [InlineData(null, 2)]
+    [InlineData(int.MaxValue, 2)]
     public void Honors_month_limit(int? limit, int expected)
     {
         var log = Log(
@@ -147,6 +150,42 @@ public class GitLogParserTests
             new[] { ("Größe.cs", 1), ("New.cs", 2), ("src/Deep.cs", 1), ("src/{id}/Page 1.cs", 1), ("src/Ärger.cs", 1) },
             hotspots.Select(h => (h.FileName, h.Commits)).OrderBy(h => h.FileName, StringComparer.Ordinal));
         Assert.All(hotspots, h => Assert.Equal(1, h.Complexity)); // -1 when the file is not found
+    }
+
+    [Theory]
+    [InlineData("i18n.logOutputEncoding", "ISO-8859-1")]
+    [InlineData("log.showRoot", "false")]
+    [InlineData("log.diffMerges", "off")]
+    [InlineData("log.showSignature", "true")]
+    public void Settings_of_the_user_do_not_change_the_log(string name, string value)
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Git("checkout", "-q", "-b", "feature");
+        repo.Write("A/One.cs", "class One { int size; }");
+        repo.Commit("Fix für die Größe");
+        repo.Git("checkout", "-q", "-");
+        repo.Git("merge", "-q", "--no-ff", "-m", "merge", "feature");
+        // Any signature will do: this one makes Git fail as soon as it looks at it.
+        repo.Write("signed", repo.Git("cat-file", "commit", "HEAD").Replace("\n\n", "\ngpgsig x\n\n"));
+        repo.Git("update-ref", "HEAD", repo.Git("hash-object", "-t", "commit", "-w", "signed").Trim());
+        var git = new GitLogProvider(repo.Path);
+        var (log, mainLine) = (git.GetLog(), git.GetMainLine("HEAD"));
+
+        repo.Git("config", name, value);
+
+        Assert.Contains("Fix für die Größe", log);
+        Assert.Equal(log, git.GetLog(forceRefresh: true));
+        Assert.Equal(mainLine, git.GetMainLine("HEAD"));
+    }
+
+    [Fact]
+    public void An_error_names_the_command_that_failed()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+
+        var error = Assert.Throws<InvalidOperationException>(() => new GitLogProvider(repo.Path).GetMainLine("missing"));
+
+        Assert.StartsWith("git log failed: ", error.Message);
     }
 
     // ---- The format of GitLogProvider ---------------------------------------
