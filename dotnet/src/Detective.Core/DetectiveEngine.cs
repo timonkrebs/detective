@@ -133,7 +133,8 @@ public sealed class DetectiveEngine
             var rules = new DependencyRules(config.Forbidden.Concat(oldRules ?? new List<DependencyRule>()));
             string Now(string file) => changes.Files.GetValueOrDefault(file, file);
 
-            return rules.FindViolations(RoslynDependencyAnalyzer.BuildDeps(folder, AnalyzedFiles(config)))
+            // All files, because the filter may have changed, too. What was there before is not new.
+            return rules.FindViolations(RoslynDependencyAnalyzer.BuildDeps(folder, new[] { "**/*.cs" }))
                 .Select(v => (Now(v.File), Now(v.UsedFile)))
                 .ToHashSet();
         }

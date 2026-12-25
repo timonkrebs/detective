@@ -52,9 +52,13 @@ public class CheckTests
     {
         var log = Log(Repeat(5, "Old.cs", "Reduce.cs").ToArray());
 
-        Assert.Equal(
-            new MissingFile("Reduce.cs", ChangedFile: "New.cs", 5, 5),
-            Assert.Single(MissingFiles(log, "Old.cs => New.cs")));
+        var hint = new MissingFile("Reduce.cs", ChangedFile: "New.cs", 5, 5);
+        Assert.Equal(hint, Assert.Single(MissingFiles(log, "Old.cs => New.cs")));
+
+        // The filter goes by the names of today, too.
+        var config = new Config { Filter = { Files = { "New.cs", "Reduce.cs" } } };
+        Assert.Equal(hint, Assert.Single(
+            MissingFilesAnalyzer.Calc(log, Changed("Old.cs => New.cs"), config, Limits.None, exists: _ => true)));
     }
 
     [Fact]
@@ -152,17 +156,19 @@ public class CheckTests
     }
 
     [Fact]
-    public void Violations_stay_old_when_the_folder_and_its_rule_are_renamed()
+    public void Violations_stay_old_when_the_folder_is_renamed_in_the_configuration_as_well()
     {
+        const string config = """{ "filter": { "files": ["A/**", "B/**"] }, "forbidden": [{ "from": "A", "to": "B" }] }""";
         using var repo = TempGitRepo.WithTwoProjects();
         repo.Write("A/A.csproj", """<Project><ItemGroup><ProjectReference Include="..\B\B.csproj" /></ItemGroup></Project>""");
         repo.Write("A/One.cs", "class One { Two two; }");
-        repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "A", "to": "B" }] }""");
+        repo.Write(".detective/dotnet/config.json", config);
         repo.Commit("rule");
         repo.Git("branch", "base");
 
         repo.Git("mv", "A", "Renamed");
-        var result = Check(repo, "base", "Renamed -> B");
+        repo.Write(".detective/dotnet/config.json", config.Replace("A", "Renamed"));
+        var result = new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).Check("base");
 
         Assert.Empty(result.NewViolations);
         Assert.Equal("Renamed/One.cs", Assert.Single(result.OldViolations).File);

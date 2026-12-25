@@ -8,6 +8,8 @@ public sealed class ParseOptions
 {
     public Limits Limits { get; set; } = Limits.None;
     public Filter? Filter { get; set; }
+    /// <summary>Old and new names of files that were renamed after the last commit in the log.</summary>
+    public Dictionary<string, string> NewNames { get; set; } = new();
 }
 
 /// <summary>A changed file, with its former name if it was renamed.</summary>
@@ -32,7 +34,7 @@ public static class GitLogParser
         var commits = ReadCommits(log);
         if (options.Limits.LimitCommits is int limit and > 0) commits = commits.Take(limit);
 
-        var currentNames = new Dictionary<string, string>();
+        var currentNames = new Dictionary<string, string>(options.NewNames);
         foreach (var (headerLine, files) in commits)
         {
             var body = files.ConvertAll(file => new LogBodyEntry

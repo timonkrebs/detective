@@ -193,7 +193,8 @@ These rules say that the core knows neither the API nor the web project, that pl
 use each other, and that only the data project uses its internals: `*` stands for any
 folder, and `!` for everything outside of one. A rule covers all subfolders, and a folder
 may always use itself. Rules also work within a project, where the compiler does not
-separate anything.
+separate anything. A rule that cannot have any effect, for example because of a typo, is
+reported as an error.
 
 In GitHub Actions, the results appear in the pull request, as warnings and errors on the
 changed files:

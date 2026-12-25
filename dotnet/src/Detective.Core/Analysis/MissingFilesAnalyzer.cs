@@ -20,27 +20,28 @@ public static class MissingFilesAnalyzer
     public static List<MissingFile> Calc(
         string log, Dictionary<string, string> changed, Config config, Limits limits, Func<string, bool> exists)
     {
+        var changedNow = changed.Values.ToHashSet();
         var commits = new Dictionary<string, int>();
         var together = new Dictionary<(string Changed, string Other), int>();
         GitLogParser.Parse(log, entry =>
         {
             if (entry.Body.Count > HiddenCouplingAnalyzer.MaxFilesPerCommit) return;
             var files = entry.Body.Select(file => file.Path).ToHashSet();
-            foreach (var file in files.Where(changed.ContainsKey))
+            foreach (var file in files.Where(changedNow.Contains))
             {
                 commits[file] = commits.GetValueOrDefault(file) + 1;
-                foreach (var other in files.Where(other => !changed.ContainsKey(other)))
+                foreach (var other in files.Where(other => !changedNow.Contains(other)))
                     together[(file, other)] = together.GetValueOrDefault((file, other)) + 1;
             }
-        }, new ParseOptions { Limits = limits, Filter = config.Filter });
+        }, new ParseOptions { Limits = limits, Filter = config.Filter, NewNames = changed });
 
         return (from pair in together
-                let hint = new MissingFile(pair.Key.Other, changed[pair.Key.Changed], pair.Value, commits[pair.Key.Changed])
+                let hint = new MissingFile(pair.Key.Other, pair.Key.Changed, pair.Value, commits[pair.Key.Changed])
                 where hint.Changes >= MinChanges && hint.Percent >= MinPercent
                 orderby hint.Percent descending, hint.Together descending
                 select hint)
             .DistinctBy(hint => hint.File) // the strongest reason is enough
-            .Where(hint => !changed.ContainsValue(hint.File) && exists(hint.File))
+            .Where(hint => exists(hint.File))
             .ToList();
     }
 }
