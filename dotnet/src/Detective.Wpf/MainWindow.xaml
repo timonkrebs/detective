@@ -8,6 +8,7 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
         <local:ScoreToBrushConverter x:Key="ScoreBrush" />
+        <local:TrendLineConverter x:Key="TrendLine" />
     </Window.Resources>
 
     <Grid Margin="10">
@@ -45,7 +46,7 @@
                 <TextBlock Text="commits, last" VerticalAlignment="Center" />
                 <TextBox Text="{Binding LimitMonths, TargetNullValue='', UpdateSourceTrigger=PropertyChanged, Delay=500}"
                          Width="60" Padding="4" Margin="8,0" />
-                <TextBlock Text="months (empty: all)" VerticalAlignment="Center" />
+                <TextBlock Text="months (both empty: all; Trend Analysis: the last 100 commits)" VerticalAlignment="Center" />
             </StackPanel>
         </Grid>
 
@@ -118,6 +119,67 @@
                                                 <Run Text="{Binding Date.LocalDateTime, StringFormat=yyyy-MM-dd, Mode=OneWay}" />
                                                 <Run Text="{Binding Message, Mode=OneWay}" />
                                             </TextBlock>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </DataTemplate>
+                        </DataGrid.RowDetailsTemplate>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <TabItem Header="Trend Analysis">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Margin="8" TextWrapping="Wrap">
+                        <Run Text="{Binding TrendPeriod, Mode=OneWay}" />
+                        <Run Text="Select a file to see what changed its complexity." />
+                    </TextBlock>
+                    <DataGrid ItemsSource="{Binding TrendRows}" VirtualizingPanel.ScrollUnit="Pixel"
+                              HorizontalScrollBarVisibility="Disabled">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Rise" Binding="{Binding Trend.Rise, Mode=OneWay, StringFormat=+0;-0;0}" Width="60">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                        <Setter Property="Foreground"
+                                                Value="{Binding Trend.Rise, Mode=OneWay, Converter={StaticResource ScoreBrush}, ConverterParameter=15}" />
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="From" Binding="{Binding Trend.Start.Complexity}" Width="60" />
+                            <DataGridTextColumn Header="To" Binding="{Binding Trend.Now.Complexity}" Width="60" />
+                            <DataGridTemplateColumn Header="Complexity over time" Width="180">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Polyline Points="{Binding Line, Converter={StaticResource TrendLine}}" Margin="4,0"
+                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridCell}}"
+                                                  StrokeThickness="1.5" StrokeLineJoin="Round" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Changes" Binding="{Binding Trend.Changes.Count, Mode=OneWay}" Width="80" />
+                            <DataGridTextColumn Header="Lines" Binding="{Binding Trend.Now.Lines}" Width="70" />
+                            <DataGridTextColumn Header="New since" Binding="{Binding Trend.Added.LocalDateTime, Mode=OneWay, StringFormat=yyyy-MM-dd}" Width="90" />
+                            <DataGridTextColumn Header="File" Binding="{Binding Trend.FileName}" Width="*" />
+                        </DataGrid.Columns>
+                        <DataGrid.RowDetailsTemplate>
+                            <DataTemplate>
+                                <ItemsControl ItemsSource="{Binding Steps}" Margin="60,4,8,8" Grid.IsSharedSizeScope="True">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="Difference" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="Complexity" />
+                                                    <ColumnDefinition Width="Auto" SharedSizeGroup="Date" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Difference, StringFormat=+0;-0;0, TargetNullValue=new}" FontWeight="SemiBold"
+                                                           HorizontalAlignment="Right" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Complexity, StringFormat='to {0}'}" Margin="8,0,0,0" />
+                                                <TextBlock Grid.Column="2" Text="{Binding Date.LocalDateTime, StringFormat=yyyy-MM-dd}" Margin="16,0,8,0" />
+                                                <TextBlock Grid.Column="3" Text="{Binding Message}" TextWrapping="Wrap" />
+                                            </Grid>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>

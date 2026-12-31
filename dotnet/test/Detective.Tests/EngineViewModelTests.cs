@@ -170,6 +170,58 @@ public class EngineViewModelTests
     }
 
     [Fact]
+    public async Task ViewModel_shows_how_files_became_more_complex()
+    {
+        using var repo = BuildSampleRepo();
+        var vm = new DetectiveViewModel { RepoPathInput = repo.Path };
+        Assert.Equal((0, ""), (vm.TrendRows.Count, vm.TrendPeriod));
+        var states = new List<string>();
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.Status)) states.Add(vm.Status); };
+        await vm.AnalyzeAsync();
+
+        Assert.Equal(new[] { "Working on Hidden Coupling ...", "Working on Trend Analysis ...", vm.Status }, states.TakeLast(3));
+        Assert.StartsWith("2 commits on the main line since ", vm.TrendPeriod);
+        Assert.Equal(new[] { "ProjA/Service.cs", "ProjB/Helper.cs" }, vm.TrendRows.Select(row => row.Trend.FileName));
+        Assert.Equal(new[] { "feature touching ProjA and ProjB", "init ProjA" }, vm.TrendRows[0].Steps.Select(step => step.Message));
+        var trends = vm.Trends;
+        vm.MinScoreInput = 100_000;
+        await WaitUntil(() => vm.Status == "Done — 2 modules, 0 hotspots.");
+        Assert.Same(trends, vm.Trends);
+
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        vm.LimitCommits = 1;
+        await WaitUntil(() => vm.TrendPeriod.StartsWith("1 commit on the main line since "));
+        Assert.Equal("ProjA/Service.cs", Assert.Single(vm.TrendRows).Trend.FileName);
+        Assert.Contains(nameof(vm.TrendRows), changed);
+        Assert.Contains(nameof(vm.TrendPeriod), changed);
+
+        vm.RepoPathInput = Path.Combine(repo.Path, "missing");
+        await vm.AnalyzeAsync();
+        Assert.Equal((0, ""), (vm.TrendRows.Count, vm.TrendPeriod));
+    }
+
+    [Fact]
+    public void The_line_of_a_trend_has_steps_at_the_commits()
+    {
+        var (day, start) = (DateTimeOffset.UnixEpoch, new FileState(2, 10));
+        FileVersion Version(int number, int complexity, int rise) =>
+            new(number, "", day.AddDays(number), "", $"commit {number}", 0, 0, new FileState(complexity, 10), rise);
+
+        var old = TrendRow.From(new FileTrend("Old.cs", null, start, new(1, 10), [Version(2, 4, 2), Version(3, 1, -3)]), commits: 4);
+        Assert.Equal(new[] { (0, .5), (.5, .5), (.5, 1), (.75, 1), (.75, .25), (1, .25) }, old.Line);
+        Assert.Equal(new[] { new TrendStep(day.AddDays(3), 1, -3, "commit 3"), new TrendStep(day.AddDays(2), 4, 2, "commit 2") }, old.Steps);
+
+        var simplified = TrendRow.From(new FileTrend("Simplified.cs", null, new(8, 10), new(4, 10), [Version(2, 4, -4)]), commits: 4);
+        Assert.Equal(new[] { (0, 1), (.5, 1), (.5, .5), (1, .5) }, simplified.Line);
+
+        // A new file has no line before the commit that added it, and it did not grow by being added.
+        var added = TrendRow.From(new FileTrend("New.cs", day, start, new(8, 10), [Version(1, 2, 0), Version(3, 8, 6)]), commits: 4);
+        Assert.Equal(new[] { (.25, .25), (.75, .25), (.75, 1), (1, 1) }, added.Line);
+        Assert.Equal(new int?[] { 6, null }, added.Steps.Select(step => step.Difference));
+    }
+
+    [Fact]
     public async Task ViewModel_shows_the_real_authors()
     {
         using var repo = BuildSampleRepo();
@@ -233,8 +285,10 @@ public class EngineViewModelTests
 
             // The static analyses do not need the git log.
             await Analyze(noCommits.Path);
-            Assert.StartsWith("Hotspots, Bugfix Hotspots, Change Coupling, Team Alignment, Hidden Coupling failed: ", vm.Status);
+            Assert.StartsWith(
+                "Hotspots, Bugfix Hotspots, Change Coupling, Team Alignment, Hidden Coupling, Trend Analysis failed: git log failed: ", vm.Status);
             Assert.Empty(vm.Hotspots.Hotspots);
+            Assert.Equal((0, ""), (vm.TrendRows.Count, vm.TrendPeriod));
             Assert.Empty(vm.TeamRows);
             Assert.Equal(new[] { "ProjC" }, vm.Modules);
 

@@ -44,6 +44,7 @@ public sealed class DetectiveViewModel : ObservableObject
     private readonly MemoizR<Outcome<List<HiddenCoupling>>> _hiddenCoupling;
     private readonly MemoizR<Outcome<HotspotResult>> _hotspots;
     private readonly MemoizR<Outcome<List<BugfixHotspot>>> _bugfixHotspots;
+    private readonly MemoizR<Outcome<TrendResult>> _trends;
     private readonly MemoizR<Outcome<TeamAlignmentResult>> _team;
     private readonly MemoizR<Outcome<List<CodeMetrics>>> _code;
 
@@ -106,6 +107,13 @@ public sealed class DetectiveViewModel : ObservableObject
             return await RunAsync(() => e.Value!.BugfixHotspots(minFixes, limits: limits));
         });
 
+        _trends = _f.CreateMemoizR(nameof(_trends), async () =>
+        {
+            var e = await _engine.Get();
+            var limits = await _limits.Get();
+            return await RunAsync(() => e.Value!.Trends(limits: limits));
+        });
+
         _team = _f.CreateMemoizR(nameof(_team), async () =>
         {
             var e = await _engine.Get();
@@ -152,7 +160,10 @@ public sealed class DetectiveViewModel : ObservableObject
     }
 
     private int? _limitCommits;
-    /// <summary>Live input: the analyses of the git history only look at this many commits. Null means all.</summary>
+    /// <summary>
+    /// Live input: the analyses of the git history only look at this many commits. Null means all, but without
+    /// a limit in months, the trend analysis then takes the last 100.
+    /// </summary>
     public int? LimitCommits
     {
         get => _limitCommits;
@@ -243,6 +254,18 @@ public sealed class DetectiveViewModel : ObservableObject
     private List<BugfixHotspot> _bugfixHotspotResult = new();
     public List<BugfixHotspot> BugfixHotspots { get => _bugfixHotspotResult; private set => SetField(ref _bugfixHotspotResult, value); }
 
+    private TrendResult _trendResult = new();
+    public TrendResult Trends
+    {
+        get => _trendResult;
+        private set
+        {
+            if (!SetField(ref _trendResult, value)) return;
+            OnPropertyChanged(nameof(TrendRows));
+            OnPropertyChanged(nameof(TrendPeriod));
+        }
+    }
+
     private TeamAlignmentResult _teamResult = new();
     public TeamAlignmentResult TeamAlignment
     {
@@ -270,6 +293,11 @@ public sealed class DetectiveViewModel : ObservableObject
     public IReadOnlyList<CouplingPair> CouplingPairs => Coupling.Pairs();
 
     public IReadOnlyList<CouplingPair> ChangeCouplingPairs => ChangeCoupling.Pairs();
+
+    public IReadOnlyList<TrendRow> TrendRows => Trends.Files.ConvertAll(file => TrendRow.From(file, Trends.Commits));
+
+    /// <summary>What the trends are about; without a limit, this analysis does not look at the whole history.</summary>
+    public string TrendPeriod => Trends.Start == default ? "" : Trends.DescribePeriod() + ".";
 
     public IReadOnlyList<TeamModuleRow> TeamRows
     {
@@ -359,6 +387,7 @@ public sealed class DetectiveViewModel : ObservableObject
         {
             Hotspots = new();
             BugfixHotspots = new();
+            Trends = new();
             ChangeCoupling = new();
             TeamAlignment = new();
             Code = new();
@@ -369,20 +398,24 @@ public sealed class DetectiveViewModel : ObservableObject
         }
 
         var failures = new List<(string Tab, string Error)>();
-        T ResultOf<T>(string tab, Outcome<T> outcome) where T : class, new()
+        async Task<T> ResultOf<T>(string tab, MemoizR<Outcome<T>> memo) where T : class, new()
         {
+            Status = $"Working on {tab} ...";
+            var outcome = await memo.Get();
             if (outcome.Error != null) failures.Add((tab, outcome.Error));
             return outcome.Value ?? new T();
         }
 
-        // Every tab is filled as soon as its result is there, so the slowest one comes last.
-        Hotspots = ResultOf("Hotspots", await _hotspots.Get());
-        BugfixHotspots = ResultOf("Bugfix Hotspots", await _bugfixHotspots.Get());
-        ChangeCoupling = ResultOf("Change Coupling", await _changeCoupling.Get());
-        TeamAlignment = ResultOf("Team Alignment", await _team.Get());
-        Code = ResultOf("Code", await _code.Get());
-        Coupling = ResultOf("Coupling", await _coupling.Get());
-        HiddenCoupling = ResultOf("Hidden Coupling", await _hiddenCoupling.Get());
+        // Every tab is filled as soon as its result is there, so the slowest one comes last. That is
+        // the trend analysis when a limit changed: only this one has to look at more files then.
+        Hotspots = await ResultOf("Hotspots", _hotspots);
+        BugfixHotspots = await ResultOf("Bugfix Hotspots", _bugfixHotspots);
+        ChangeCoupling = await ResultOf("Change Coupling", _changeCoupling);
+        TeamAlignment = await ResultOf("Team Alignment", _team);
+        Code = await ResultOf("Code", _code);
+        Coupling = await ResultOf("Coupling", _coupling);
+        HiddenCoupling = await ResultOf("Hidden Coupling", _hiddenCoupling);
+        Trends = await ResultOf("Trend Analysis", _trends);
 
         Status = failures.Count == 0
             ? $"Done — {Modules.Count} modules, {Hotspots.Hotspots.Count} hotspots."
