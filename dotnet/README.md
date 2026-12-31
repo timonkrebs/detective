@@ -12,7 +12,7 @@ WPF with MemoizR signals and memos.
 
 ## What it does
 
-The same four analyses as the original, plus three of its own (hidden coupling, bugfix
+The same five analyses as the original, plus three of its own (hidden coupling, bugfix
 hotspots and a Roslyn code x-ray):
 
 | Analysis | Question it answers | Source |
@@ -22,6 +22,7 @@ hotspots and a Roslyn code x-ray):
 | **Hidden coupling** | Which files keep changing together although neither uses the other? | both of the above |
 | **Hotspots** | Which files are complex *and* churn a lot? | git churn × McCabe |
 | **Bugfix hotspots** | In which files did many of the changes fix a bug? | `git log` messages |
+| **Trend analysis** | Which files became more complex, and through which changes? | former versions of the files |
 | **Team alignment** | Do team boundaries match module boundaries? | `git log` authors + teams |
 | **Code x-ray** | Per-file complexity, nesting, method/type counts (C# only) | Roslyn |
 
@@ -72,6 +73,17 @@ more than 30 analyzed files, nor those whose subject says no more than `Fix test
 `--json` list the commits that count. As with the hidden coupling, only files in a module
 are considered.
 
+The **trend analysis** compares the complexity of each file in the latest commit with what it
+was before the last 100 commits (adjustable, 0 stands for the whole history). It follows the
+main line of the current branch, where a merged pull request is a single change: its title
+tells the reason, and the web app and `--json` name the authors of its commits, not whoever
+merged it. A file keeps its history when it is renamed, and files that no longer exist are
+left out. A new file starts with its first version: it did not become more complex by being
+added. Since a complex file can arrive in one piece, the CLI and the WPF app mark new files
+or list them on their own. Both only consider files in a module, like the two analyses above.
+The log filters of the configuration do not apply here, because the values would change for
+no apparent reason. In a shallow clone, the analysis begins where the clone does and says so.
+
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that
 holds Angular **and** .NET code. The first run creates `config.json` there and takes
@@ -119,6 +131,7 @@ every analysis is a **memo** that runs again only when something it reads has ch
 | `hotspots` | `engine`, `limits`, `minScore`, `metric` | `Hotspots` |
 | `bugfixHotspots` | `engine`, `limits`, `minFixes` | `BugfixHotspots` |
 | `team` | `engine`, `limits`, `byUser` | `TeamAlignment` |
+| `trends` | `engine`, `limits` | `Trends` |
 
 ```csharp
 _minScore = _f.CreateSignal(nameof(_minScore), 0);
@@ -151,7 +164,7 @@ dotnet run --project src/Detective.Cli -- --path /path/to/repo --analysis all
 ```
 
 Useful options:
-`--analysis coupling|change-coupling|hidden-coupling|hotspots|bugfix-hotspots|team-alignment|code|all`,
+`--analysis coupling|change-coupling|hidden-coupling|hotspots|bugfix-hotspots|team-alignment|trend-analysis|code|all`,
 `--check <branch>`, `--limit-commits N`, `--limit-months N`, `--min-score N`, `--min-together N`,
 `--min-fixes N`, `--metric McCabe|Length`, `--module <scope>`, `--by-user`, `--demo`, `--json`,
 `--fill-cache`. (`--help` for the full list.)
@@ -191,6 +204,20 @@ Example — analyzing the MemoizR repository itself (excerpt):
    35%     6 of 17   commits  MemoizR.StructuredConcurrency/StructuredReduceJob.cs
    33%     4 of 12   commits  MemoizR.StructuredConcurrency/StructuredRaceJob.cs
    33%     3 of 9    commits  MemoizR/MemoBase.cs
+
+== Trend analysis (100 commits on the main line since 2024-04-30) ==
+   rise       complexity         lines  changes  file
+                                                 and the change that contributed most
+    +47        9 -> 56      88 -> 708        15  MemoizR/Context.cs
+                                                 +18 on 2026-07-03: Causality Trigger Clock” primitives to prepare MemoizR for …
+    +40        1 -> 41      35 -> 595        15  MemoizR/MemoHandlR.cs
+                                                 +15 on 2026-06-10: Fix/pr108 review findings (#109)
+    +16  new 103 -> 119    609 -> 676         2  MemoizR/CausalityStamp.cs
+                                                 +16 on 2026-07-15: Round 2 overhead reduction: mutex-free clean tracked …
+
+         new  complexity  lines  other new file
+  2026-07-02         103    438  MemoizR.Analyzers/SendableSymbolClassifier.cs
+  2026-07-02          59    438  MemoizR/SendableChecker.cs
 ```
 
 ### Checking a pull request
@@ -265,17 +292,17 @@ dotnet run --project src\Detective.Wpf -- C:\path\to\repo
 ```
 
 Enter a repository path, click **Analyze**, and explore the tabs (Hotspots, Bugfix Hotspots,
-Coupling, Change Coupling, Hidden Coupling, Team Alignment, Code x-ray). The limits for
-the git history, the sliders and the metric/by-user toggles update results live through
-MemoizR.
+Trend Analysis, Coupling, Change Coupling, Hidden Coupling, Team Alignment, Code x-ray). The
+limits for the git history, the sliders and the metric/by-user toggles update results live
+through MemoizR.
 
 ### Web API + Angular client
 
 `Detective.Api` exposes the engine over HTTP (the same `/api/*` contract the
 existing Angular front end already speaks) and listens on **:3334** — the port
 `apps/frontend/proxy.conf.json` already targets. Both versions share the Angular app.
-Only its **Trend Analysis** page, which also leads to the X-Ray dialog, is not ported
-and says so. The pages **Bugfix Hotspots** and **Hidden Coupling**, on the other hand,
+Only the X-Ray dialog for a single file is not ported, so the app does not offer it with
+this backend. The pages **Bugfix Hotspots** and **Hidden Coupling**, on the other hand,
 appear only with this backend, because the original one does not offer these analyses. To
 see which parts of an API and its client belong together, enter `.cs .ts` as the filter of
 the hidden coupling.
@@ -290,12 +317,13 @@ DETECTIVE_REPO=/path/to/repo dotnet run --project dotnet/src/Detective.Api
 ```
 
 Endpoints: `/api/coupling`, `/api/change-coupling`, `/api/hidden-coupling`,
-`/api/hotspots(+/aggregated)`, `/api/bugfix-hotspots`, `/api/team-alignment`, `/api/modules`,
-`/api/folders`, `/api/config` (GET/POST), `/api/status`, `/api/cache/log(+/update)`,
-`/api/code`. Query params match the original backend (`limitCommits`, `limitMonths`,
-`minScore`, `metric`, `module`, `byUser`), the hidden coupling also takes `minTogether`, and
-the bugfix hotspots take `minFixes`; the repo can be overridden per request with the path of
-another git repository in `?path=`.
+`/api/hotspots(+/aggregated)`, `/api/bugfix-hotspots`, `/api/trend-analysis(+/stream)`,
+`/api/team-alignment`, `/api/modules`, `/api/folders`, `/api/config` (GET/POST), `/api/status`,
+`/api/cache/log(+/update)`, `/api/code`. Query params match the original backend
+(`limitCommits`, `limitMonths`, `minScore`, `metric`, `module`, `byUser`, `maxCommits` for the
+trend analysis), the hidden coupling also takes `minTogether`, and the bugfix hotspots take
+`minFixes`; the repo can be overridden per request with the path of another git repository in
+`?path=`.
 
 The result DTOs serialize to the same camelCase shapes as the Angular models
 (`CouplingResult`, `HotspotResult`, `TeamAlignmentResult`, …). A changed config applies
