@@ -22,7 +22,7 @@ export interface CommitData {
     <div class="commits-section">
       <h4>Recent Commits</h4>
       <div class="commits-table">
-        <mat-table [dataSource]="displayCommits()" class="commits-table">
+        <mat-table [dataSource]="displayCommits()">
           <ng-container matColumnDef="commit">
             <mat-header-cell *matHeaderCellDef>Commit</mat-header-cell>
             <mat-cell *matCellDef="let commit">{{
@@ -98,29 +98,40 @@ export interface CommitData {
         border-radius: 8px;
       }
 
-      .mat-column-commit,
-      .mat-column-complexity {
+      /* The sum of the columns; a narrower window gets a scroll bar */
+      mat-table {
+        min-width: 586px;
+      }
+
+      .commits-table mat-header-cell,
+      .commits-table mat-cell {
+        padding: 0 8px;
+      }
+
+      .mat-column-commit {
+        flex: 0 0 80px;
+      }
+
+      .mat-column-date,
+      .mat-column-changes {
         flex: 0 0 90px;
       }
 
-      .mat-column-date {
-        flex: 0 0 95px;
-      }
-
-      .mat-column-changes {
-        flex: 0 0 105px;
-      }
-
-      .mat-column-lines {
-        flex: 0 0 64px;
+      .mat-column-complexity {
+        flex: 0 0 85px;
       }
 
       .mat-column-author {
-        flex: 1 0 70px;
+        flex: 1 0 85px;
+        overflow-wrap: anywhere;
       }
 
       .mat-column-message {
-        flex: 3 0 120px;
+        flex: 3 0 100px;
+      }
+
+      .mat-column-lines {
+        flex: 0 0 56px;
       }
 
       .commit-message {

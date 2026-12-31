@@ -239,7 +239,7 @@ describe('TrendAnalysisComponent', () => {
     select('Core', 'Unchanged.cs');
     expect(texts('app-trend-chart')).toEqual([]);
     expect(texts('.trend-details')[0]).toContain(
-      'None of the analyzed commits changed this file.'
+      'The analysis found no changes to this file.'
     );
     expect(texts('.metric-card')[1]).toBe('Complexity25');
   });
@@ -251,7 +251,7 @@ describe('TrendAnalysisComponent', () => {
 
     expect(texts('app-trend-chart')).toEqual([]);
     expect(texts('.trend-details')[0]).toContain(
-      'None of the analyzed commits changed a file in this folder.'
+      'The analysis found no changes to these files.'
     );
     expect(texts('.folder-file-item .complexity')).toEqual(['C: 25']);
   });
