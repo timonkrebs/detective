@@ -4,13 +4,17 @@ import { calculateFolderMetrics } from './metrics-utils';
 import { filterFilesByScopes } from './tree-utils';
 import { aggregateTrendData, getLatestState } from './trend-utils';
 
-/** Each version of a file: date, complexity, lines, added and removed lines. */
-type Version = [string, number, number, number, number];
+/**
+ * Each version of a file: day, complexity, lines, added and removed lines. The
+ * .NET backend also knows the number of the commit.
+ */
+type Version = [string, number, number, number, number, number?];
 
 function trend(filePath: string, ...versions: Version[]): FileTrend {
   const commits = versions.map(
-    ([date, complexity, totalLines, linesAdded, linesRemoved]) => ({
-      ...{ commitHash: 'c' + date, date, author: '', message: '' },
+    ([day, complexity, totalLines, linesAdded, linesRemoved, number]) => ({
+      ...{ commitHash: 'c' + (number ?? day), date: '2026-07-0' + day, number },
+      ...{ author: '', message: '' },
       ...{ complexity, totalLines, linesAdded, linesRemoved },
     })
   );
@@ -22,8 +26,8 @@ function trend(filePath: string, ...versions: Version[]): FileTrend {
     totalChanges: 7,
     commits,
     complexityTrend: commits.map(
-      ({ commitHash: commit, date, complexity }) => ({
-        ...{ commit, date, complexity },
+      ({ commitHash: commit, date, number, complexity }) => ({
+        ...{ commit, date, number, complexity },
       })
     ),
     sizeTrend: commits.map(({ commitHash: commit, date, totalLines }) => ({
@@ -34,8 +38,9 @@ function trend(filePath: string, ...versions: Version[]): FileTrend {
 
 /** The .NET backend begins with the state before the analyzed commits. */
 function withStart(file: FileTrend, complexity: number, lines: number) {
-  file.complexityTrend.unshift({ commit: 'start', date: '0', complexity });
-  file.sizeTrend.unshift({ commit: 'start', date: '0', lines });
+  const point = { commit: 'start', date: '2026-06-30' };
+  file.complexityTrend.unshift({ ...point, complexity });
+  file.sizeTrend.unshift({ ...point, lines });
   return file;
 }
 
@@ -66,14 +71,31 @@ describe('aggregateTrendData', () => {
   it('begins with what was there before the first new file', () => {
     const files = [
       trend('unchanged'),
-      trend('new', ['2', 1, 21, 20, 0]),
-      trend('new too', ['3', 2, 11, 10, 0]),
+      { ...trend('new', ['2', 1, 21, 20, 0]), isNew: true },
+      { ...trend('new too', ['3', 2, 11, 10, 0]), isNew: true },
     ];
 
     expect(summarize(files)).toEqual([
       ['start', 20, 200],
       ['c2', 21, 221],
       ['c3', 23, 232],
+    ]);
+    // Nothing was there before
+    expect(summarize(files.slice(1))).toEqual([
+      ['c2', 1, 21],
+      ['c3', 3, 32],
+    ]);
+  });
+
+  it('claims nothing about that time if the backend does not tell', () => {
+    const files = [
+      trend('new', ['1', 1, 21, 20, 0]),
+      trend('renamed', ['2', 3, 30, 1, 1]),
+    ];
+
+    expect(summarize(files)).toEqual([
+      ['c1', 4, 51],
+      ['c2', 4, 51],
     ]);
   });
 
@@ -130,6 +152,24 @@ describe('aggregateTrendData', () => {
     expect(summarize(files)).toEqual([
       ['c1', 3, 10],
       ['c3', 12, 30],
+    ]);
+  });
+
+  it('relies on a backend that knows the order of the commits', () => {
+    const files = [
+      trend(
+        'a',
+        ['2', 4, 40, 39, 0, 1],
+        ['2', 5, 50, 10, 0, 2],
+        ['1', 9, 90, 40, 0, 3]
+      ),
+      trend('b', ['2', 1, 10, 9, 0, 2]),
+    ];
+
+    expect(summarize(files)).toEqual([
+      ['c1', 4, 40],
+      ['c2', 6, 60],
+      ['c3', 10, 100],
     ]);
   });
 

@@ -37,14 +37,16 @@ export function aggregateTrendData(files: FileTrend[]) {
 
   const changes = files
     .flatMap((file) =>
-      file.complexityTrend.map(({ commit, date }, i) => ({
+      file.complexityTrend.map(({ commit, date, number }, i) => ({
         file,
         commit,
         date,
+        // Commits can share a date, and not every clock is right
+        position: number ?? Date.parse(date),
         state: getState(file, i),
       }))
     )
-    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    .sort((a, b) => a.position - b.position);
 
   const addPoint = (commit: string, date: string) => {
     complexityTrend.push({ commit, date, complexity: totalComplexity });
@@ -53,12 +55,12 @@ export function aggregateTrendData(files: FileTrend[]) {
 
   const [first] = changes;
   // Nothing else shows what was there before the first new file
-  if (first && !states.has(first.file) && totalLines) {
+  if (first?.file.isNew && totalLines) {
     addPoint('start', first.date);
   }
-  changes.forEach(({ file, commit, date, state }, i) => {
+  changes.forEach(({ file, commit, date, position, state }, i) => {
     update(file, state);
-    if (changes[i + 1]?.date === date) return; // the commit changed more files
+    if (changes[i + 1]?.position === position) return; // the commit changed more files
     addPoint(commit, date);
   });
 

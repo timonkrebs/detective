@@ -14,7 +14,8 @@ public sealed record TrendPage(List<TrendPage.File> Files, TrendPage.Totals Summ
     public sealed record Commit(
         string CommitHash, DateTime Date, string Author, string Message, int LinesAdded, int LinesRemoved, int TotalLines, int Complexity);
 
-    public sealed record ComplexityPoint(string Commit, DateTime Date, int Complexity);
+    /// <param name="Number">Puts the commits of several files in order: some have the same date, and not every clock is right.</param>
+    public sealed record ComplexityPoint(string Commit, DateTime Date, int Number, int Complexity);
 
     public sealed record SizePoint(string Commit, DateTime Date, int Lines);
 
@@ -33,10 +34,10 @@ public sealed record TrendPage(List<TrendPage.File> Files, TrendPage.Totals Summ
             Short(change.Commit), change.Date.UtcDateTime, change.Author, change.Message,
             change.LinesAdded, change.LinesRemoved, change.State.Lines, change.State.Complexity));
 
-        var points = file.Changes.ConvertAll(change => (Commit: Short(change.Commit), Date: change.Date.UtcDateTime, change.State));
+        var points = file.Changes.ConvertAll(change => (Commit: Short(change.Commit), Date: change.Date.UtcDateTime, change.Number, change.State));
         // The page compares the last point with the first one, and a single change has to be visible as well.
         if (points.Count > 0 && file.Added == null && result.StartCommit != null)
-            points.Insert(0, ("start", result.Start.UtcDateTime, file.Start));
+            points.Insert(0, ("start", result.Start.UtcDateTime, 0, file.Start));
 
         var states = file.Changes.Count > 0 ? file.Changes.ConvertAll(change => change.State) : [file.Now];
         return new File(
@@ -45,7 +46,7 @@ public sealed record TrendPage(List<TrendPage.File> Files, TrendPage.Totals Summ
             file.Changes.Sum(change => change.LinesAdded + change.LinesRemoved),
             file.Added != null,
             commits,
-            points.ConvertAll(point => new ComplexityPoint(point.Commit, point.Date, point.State.Complexity)),
+            points.ConvertAll(point => new ComplexityPoint(point.Commit, point.Date, point.Number, point.State.Complexity)),
             points.ConvertAll(point => new SizePoint(point.Commit, point.Date, point.State.Lines)));
     }
 

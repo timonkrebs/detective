@@ -12,6 +12,8 @@ export interface CommitMetric {
 export interface TrendPoint {
   commit: string;
   date: string;
+  /** Which commit of the main line it is; the TypeScript backend does not tell. */
+  number?: number;
   complexity?: number;
   lines?: number;
 }
