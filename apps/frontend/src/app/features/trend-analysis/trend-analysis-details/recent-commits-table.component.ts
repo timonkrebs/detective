@@ -117,6 +117,11 @@ export interface CommitData {
         flex: 0 0 90px;
       }
 
+      /* Large numbers need a second line */
+      .mat-column-changes {
+        flex-wrap: wrap;
+      }
+
       .mat-column-complexity {
         flex: 0 0 85px;
       }
