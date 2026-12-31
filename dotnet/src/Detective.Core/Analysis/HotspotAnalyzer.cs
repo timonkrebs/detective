@@ -2,7 +2,6 @@ using Detective.Core.Git;
 using Detective.Core.Infrastructure;
 using Detective.Core.Model;
 using Detective.Core.Roslyn;
-using Detective.Core.TypeScript;
 
 namespace Detective.Core.Analysis;
 
@@ -145,13 +144,10 @@ public sealed class HotspotAnalyzer
         if (!File.Exists(filePath)) return -1;
         try
         {
-            if (criteria.Metric == ComplexityMetric.Length)
-                return CSharpComplexityAnalyzer.CountLines(File.ReadAllText(filePath));
-            if (filePath.EndsWith(".cs"))
-                return CSharpComplexityAnalyzer.CyclomaticComplexity(File.ReadAllText(filePath));
-            if (filePath.EndsWith(".ts"))
-                return TypeScriptComplexityAnalyzer.CyclomaticComplexity(File.ReadAllText(filePath));
-            return 1; // Nothing is known about other languages; treat them as neutral.
+            var sourceCode = File.ReadAllText(filePath);
+            return criteria.Metric == ComplexityMetric.Length
+                ? CSharpComplexityAnalyzer.CountLines(sourceCode)
+                : Complexity.Of(filePath, sourceCode);
         }
         catch
         {

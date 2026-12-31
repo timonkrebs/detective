@@ -23,7 +23,6 @@ public static class TeamAlignmentAnalyzer
 
         var actualTeams = new HashSet<string>();
         var userKeyToDisplay = new Dictionary<string, string>();
-        var demoUsers = new[] { "Max Muster", "John Doe", "Jane Doe", "Maria Muster" };
         var count = 0;
 
         var parseOptions = new ParseOptions { Limits = limits, Filter = config.Filter };
@@ -31,11 +30,7 @@ public static class TeamAlignmentAnalyzer
         GitLogParser.Parse(log, entry =>
         {
             var userName = entry.Header.UserName;
-            if (demoMode)
-            {
-                count++;
-                userName = demoUsers[(count - 1) % demoUsers.Length];
-            }
+            if (demoMode) userName = DemoUsers.Of(count++);
 
             if (config.Aliases.TryGetValue(userName, out var alias)) userName = alias;
 

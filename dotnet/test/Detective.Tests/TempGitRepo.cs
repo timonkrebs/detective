@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 
 namespace Detective.Tests;
 
@@ -42,8 +43,19 @@ public sealed class TempGitRepo : IDisposable
         Git("commit", "-q", "-m", message);
     }
 
+    /// <param name="authored">When a rebased commit was written; the same as <paramref name="date"/> by default.</param>
+    public void Commit(string message, DateTimeOffset date, DateTimeOffset? authored = null)
+    {
+        Git("add", "-A");
+        Git(["commit", "-q", "-m", message, "--date", Iso(authored ?? date)], ("GIT_COMMITTER_DATE", Iso(date)));
+
+        static string Iso(DateTimeOffset date) => date.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture);
+    }
+
     /// <summary>Runs a git command and returns what it prints.</summary>
-    public string Git(params string[] args)
+    public string Git(params string[] args) => Git(args, []);
+
+    private string Git(string[] args, params (string Name, string Value)[] environment)
     {
         var psi = new ProcessStartInfo("git")
         {
@@ -53,6 +65,7 @@ public sealed class TempGitRepo : IDisposable
             RedirectStandardError = true,
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
+        foreach (var (name, value) in environment) psi.Environment[name] = value;
         using var p = Process.Start(psi)!;
         // Drain both streams asynchronously before waiting, so a large output cannot
         // fill a redirected buffer and deadlock WaitForExit().

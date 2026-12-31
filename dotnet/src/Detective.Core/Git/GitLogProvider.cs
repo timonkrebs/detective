@@ -72,8 +72,41 @@ public sealed class GitLogProvider
     /// The log up to a commit, with everything a merged branch brought along as one change. The
     /// commits of the branch itself are left out. Not cached.
     /// </summary>
-    public string GetMainLine(string commit) =>
-        Git(["-c", "log.diffMerges=separate", .. LogCommand, "--first-parent", "-m", commit]); // what -m shows is a setting, too
+    public string GetMainLine(string commit, params string[] options) =>
+        Git(["-c", "log.diffMerges=separate", .. LogCommand, "--first-parent", "-m", .. options, commit]); // what -m shows is a setting, too
+
+    /// <summary>
+    /// Only the commits of <see cref="GetMainLine"/>, the latest first. The dates are not those of the authors but of
+    /// the committers, so they are in order on the main line, too, when branches are rebased instead of merged.
+    /// </summary>
+    public List<(string Hash, DateTimeOffset Date)> GetMainLineCommits() =>
+        Git("log", "--no-show-signature", "--encoding=UTF-8", "--first-parent", "--format=%H %cI")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Split(' '))
+            .Select(parts => (parts[0], GitLogParser.ToDate(parts[1])))
+            .ToList();
+
+    /// <summary>
+    /// Whether a commit without known predecessors had some that this shallow clone lacks. To Git, such a
+    /// commit adds all files; only the commit itself still names its parents.
+    /// </summary>
+    public bool IsCutOff(string commit) => Git("cat-file", "commit", commit).Split("\n\n", 2)[0].Contains("\nparent ");
+
+    /// <summary>All commits after another one, also those of merged branches, for <see cref="Merges"/>.</summary>
+    /// <param name="after">Null for the whole history.</param>
+    public string GetCommits(string commit, string? after) =>
+        Git(["log", "--no-show-signature", "--encoding=UTF-8", "--date-order", "--root", "-z", "--no-renames", "--name-only",
+            "--pretty=format:" + Merges.LogFormat, commit, .. after == null ? Array.Empty<string>() : ["^" + after]]);
+
+    /// <summary>The files of a commit and what Git calls their contents, without links and submodules.</summary>
+    public Dictionary<string, string> GetFiles(string commit) =>
+        Git("ls-tree", "-r", "-z", commit)
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Where(entry => entry.StartsWith("100")) // <mode> blob <id>, a tab and the name
+            .Select(entry => entry.Split('\t', 2))
+            .ToLookup(parts => parts[1], parts => parts[0].Split(' ')[2])
+            .Where(files => files.Count() == 1) // names that are no valid UTF-8 can look the same
+            .ToDictionary(files => files.Key, files => files.Single());
 
     /// <summary>Force a cache fill (used by the CLI <c>--fill-cache</c> switch).</summary>
     public void FillCache() => GetLog(forceRefresh: true);

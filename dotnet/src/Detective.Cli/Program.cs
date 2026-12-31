@@ -56,6 +56,7 @@ static void Analyze(CliOptions options)
     if (Wanted("team-alignment")) writer.TeamAlignment(engine.TeamAlignment(options.ByUser, limits));
     if (Wanted("hotspots")) writer.Hotspots(engine.Hotspots(criteria, limits));
     if (Wanted("bugfix-hotspots")) writer.BugfixHotspots(engine.BugfixHotspots(options.MinFixes, options.Module, limits));
+    if (Wanted("trend-analysis")) writer.TrendAnalysis(engine.Trends(options.Module, limits));
     if (Wanted("code")) writer.Code(engine.CodeMetrics());
     writer.Finish();
 }
@@ -66,7 +67,7 @@ internal sealed class CliOptions
     public string Path = string.Empty;
     public string Analysis = "all";
     public string Check = string.Empty;
-    public int LimitCommits;
+    public int? LimitCommits;
     public int LimitMonths;
     public int MinScore;
     public int MinTogether = HiddenCouplingAnalyzer.DefaultMinTogether;
@@ -91,7 +92,7 @@ internal sealed class CliOptions
                 case "--path" or "-p": o.Path = Value(args, ref i); break;
                 case "--analysis" or "-a":
                     o.Analysis = OneOf(args, ref i, "coupling", "change-coupling", "hidden-coupling", "hotspots", "bugfix-hotspots",
-                        "team-alignment", "code", "all");
+                        "team-alignment", "trend-analysis", "code", "all");
                     break;
                 case "--check" or "-c": o.Check = Value(args, ref i); break;
                 case "--limit-commits": o.LimitCommits = Number(args, ref i, min: 0); break;
@@ -145,13 +146,15 @@ internal sealed class CliOptions
               -p, --path <dir>        Repository to analyze (default: current dir)
               -a, --analysis <name>   coupling | change-coupling | hidden-coupling |
                                       hotspots | bugfix-hotspots | team-alignment |
-                                      code | all (default: all)
+                                      trend-analysis | code | all (default: all)
               -c, --check <branch>    Check what changed since the current branch left
                                       <branch>, such as origin/main, instead: were
                                       files forgotten that nearly always change along,
                                       do new dependencies break a rule? If so, the
                                       exit code is 2. Includes uncommitted changes.
                   --limit-commits <n> Only consider the most recent <n> commits
+                                      (default: 0, that is all; trend analysis
+                                      without any limit: 100)
                   --limit-months <n>  Only consider commits from the last <n> months
                   --min-score <n>     Hotspot score threshold (default: 0;
                                       -1 includes files that no longer exist)
@@ -160,7 +163,8 @@ internal sealed class CliOptions
                   --min-fixes <n>     Bugfix hotspot threshold: commits that fixed a
                                       bug in the file (default: 3)
                   --metric <m>        McCabe | Length  (hotspot complexity)
-              -m, --module <scope>    Restrict both kinds of hotspots to a module/scope
+              -m, --module <scope>    Restrict both kinds of hotspots and the trend
+                                      analysis to a module/scope
                   --by-user           Team alignment broken down by user
                   --demo              Anonymize authors with demo users
                   --fill-cache        Force-refresh the git log cache
@@ -279,6 +283,31 @@ internal sealed class ResultWriter
             Console.WriteLine($"  {file.Percent,3}%  {file.Fixes.Count,4} of {file.Commits,-4} commits  {file.FileName}");
         if (files.Count == 0) Console.WriteLine("  (none)");
     }
+
+    public void TrendAnalysis(TrendResult r)
+    {
+        if (!Table("TrendAnalysis", $"Trend analysis ({r.DescribePeriod()})", r)) return;
+        var rising = r.Files.Where(file => file.Rise > 0).Take(25).ToList();
+        Console.WriteLine($"  {"rise",5}  {"complexity",15}  {"lines",12}  {"changes",7}  file");
+        Console.WriteLine($"  {"",5}  {"",15}  {"",12}  {"",7}  and the change that contributed most");
+        foreach (var file in rising)
+        {
+            Console.WriteLine($"  {Signed(file.Rise),5}  {(file.Added == null ? "" : "new"),3} {file.Start.Complexity,3} -> {file.Now.Complexity,-4}  " +
+                              $"{file.Start.Lines,4} -> {file.Now.Lines,-4}  {file.Changes.Count,7}  {file.FileName}");
+            var step = file.Changes.MaxBy(change => change.Rise)!;
+            Console.WriteLine($"  {"",45}  {Signed(step.Rise)} on {TrendResult.ToDay(step.Date)}: {step.Message}");
+        }
+        if (rising.Count == 0) Console.WriteLine("  (no file became more complex)");
+
+        var others = r.Files.Where(file => file.Added != null).Except(rising).OrderByDescending(file => file.Now.Complexity).ToList();
+        if (others.Count == 0) return;
+        Console.WriteLine();
+        Console.WriteLine($"  {"new",10}  {"complexity",10}  {"lines",5}  other new file");
+        foreach (var file in others.Take(10))
+            Console.WriteLine($"  {TrendResult.ToDay(file.Added!.Value)}  {file.Now.Complexity,10}  {file.Now.Lines,5}  {file.FileName}");
+    }
+
+    private static string Signed(int number) => number.ToString("+0;-0;0");
 
     public void Code(List<CodeMetrics> metrics)
     {

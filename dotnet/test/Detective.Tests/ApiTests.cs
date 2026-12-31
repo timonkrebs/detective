@@ -78,7 +78,98 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
     {
         using var repo = TempGitRepo.WithTwoProjects();
 
-        Assert.Equal("""{"commits":"1","hiddenCoupling":true,"bugfixHotspots":true}""", (await Get("status", repo.Path)).GetRawText());
+        Assert.Equal("""{"commits":"1","hiddenCoupling":true,"bugfixHotspots":true,"xRay":false}""", (await Get("status", repo.Path)).GetRawText());
+    }
+
+    [Fact]
+    public async Task The_trend_has_the_shape_the_page_expects()
+    {
+        using var repo = RepoWithTrend(out var latest);
+
+        var trend = await Get("trend-analysis", repo.Path, "&maxCommits=1");
+
+        // The page keeps the order of the files, sorts the dates as texts, and compares the last point with the first one.
+        Assert.Equal(
+            $$$"""
+              {"files":[{"filePath":"A.cs","changeFrequency":0,"averageComplexity":1,"averageSize":2,"totalChanges":0,"isNew":false,"commits":[],"complexityTrend":[],"sizeTrend":[]},{"filePath":"B.cs","changeFrequency":1,"averageComplexity":3,"averageSize":4,"totalChanges":5,"isNew":false,"commits":[{"commitHash":"{{{latest}}}","date":"2025-01-31T11:00:00Z","author":"Test User","message":"Add \"rules\"","linesAdded":4,"linesRemoved":1,"totalLines":4,"complexity":3}],"complexityTrend":[{"commit":"start","date":"2025-01-01T11:00:00Z","complexity":1},{"commit":"{{{latest}}}","date":"2025-01-31T11:00:00Z","complexity":3}],"sizeTrend":[{"commit":"start","date":"2025-01-01T11:00:00Z","lines":1},{"commit":"{{{latest}}}","date":"2025-01-31T11:00:00Z","lines":4}]},{"filePath":"C.cs","changeFrequency":1,"averageComplexity":1,"averageSize":1,"totalChanges":1,"isNew":true,"commits":[{"commitHash":"{{{latest}}}","date":"2025-01-31T11:00:00Z","author":"Test User","message":"Add \"rules\"","linesAdded":1,"linesRemoved":0,"totalLines":1,"complexity":1}],"complexityTrend":[{"commit":"{{{latest}}}","date":"2025-01-31T11:00:00Z","complexity":1}],"sizeTrend":[{"commit":"{{{latest}}}","date":"2025-01-31T11:00:00Z","lines":1}]}],"summary":{"commitsAnalyzed":1,"filesAnalyzed":2}}
+              """,
+            trend.GetRawText());
+
+        Assert.Equal(trend.GetRawText(), (await Get("trend-analysis", repo.Path, "&limitCommits=1")).GetRawText());
+        Assert.Equal(
+            new[] { "2025-01-01T11:00:00Z", "2025-01-31T11:00:00Z" },
+            (await Get("trend-analysis", repo.Path)).GetProperty("files")[1].GetProperty("sizeTrend").EnumerateArray().Select(point => point.GetProperty("date").GetString()));
+    }
+
+    [Fact]
+    public async Task Only_zero_stands_for_the_whole_history_of_the_trend()
+    {
+        using var repo = RepoWithTrend(out _);
+        for (var i = 0; i < 99; i++) repo.Git("commit", "-q", "--allow-empty", "-m", "empty");
+
+        foreach (var (parameters, expected) in new[]
+                 {
+                     ("", 100), ("&maxCommits=0", 101), ("&limitCommits=0", 101), ("&maxCommits=7&limitCommits=0", 7), ("&maxCommits=-1", 100), ("&maxCommits=all", 100),
+                 })
+            Assert.Equal(expected, (await Get("trend-analysis", repo.Path, parameters)).GetProperty("summary").GetProperty("commitsAnalyzed").GetInt32());
+    }
+
+    [Fact]
+    public async Task The_trend_page_is_told_about_the_progress_and_the_result()
+    {
+        using var repo = RepoWithTrend(out _);
+
+        var events = await Events("trend-analysis/stream", repo.Path, "&maxCommits=1");
+
+        Assert.True(events.Count >= 2);
+        Assert.All(events.SkipLast(1), progress => Assert.Equal("progress", progress.GetProperty("type").GetString()));
+        Assert.Equal((0, "Reading the history ..."), (events[0].GetProperty("progress").GetInt32(), events[0].GetProperty("message").GetString()));
+        Assert.Equal("final_result", events[^1].GetProperty("type").GetString());
+        Assert.Equal(100, events[^1].GetProperty("progress").GetInt32());
+        Assert.StartsWith("1 commit on the main line since ", events[^1].GetProperty("message").GetString());
+        Assert.Equal((await Get("trend-analysis", repo.Path, "&maxCommits=1")).GetRawText(), events[^1].GetProperty("data").GetRawText());
+    }
+
+    [Fact]
+    public async Task The_trend_page_is_told_what_went_wrong()
+    {
+        using var repo = new TempGitRepo();
+        var missing = Path.Combine(repo.Path, "missing");
+
+        foreach (var (path, expected) in new[] { (missing, $"'{missing}' is not a git repository."), (repo.Path, "git log failed: ") })
+        {
+            var error = (await Events("trend-analysis/stream", path))[^1];
+            Assert.Equal("error", error.GetProperty("type").GetString());
+            Assert.StartsWith(expected, error.GetProperty("message").GetString());
+        }
+    }
+
+    /// <summary>One month after the first commit, B.cs changed and C.cs was added.</summary>
+    private static TempGitRepo RepoWithTrend(out string latest)
+    {
+        var repo = new TempGitRepo();
+        repo.Write("A.cs", "class A { }\n");
+        repo.Write("B.cs", "class B { }");
+        repo.Commit("init", new DateTimeOffset(2025, 1, 1, 12, 0, 0, TimeSpan.FromHours(1)));
+        repo.Write("B.cs", "class B\n{\n    bool Of(int a) => a > 0 && a < 9 ? true : false;\n}");
+        repo.Write("C.cs", "class C { }");
+        repo.Commit("Add \"rules\"", new DateTimeOffset(2025, 1, 31, 3, 0, 0, TimeSpan.FromHours(-8)));
+        latest = repo.Git("rev-parse", "HEAD")[..8];
+        return repo;
+    }
+
+    /// <summary>The page only listens to events without a name.</summary>
+    private async Task<List<JsonElement>> Events(string route, string repo, string parameters = "")
+    {
+        var response = await _client.GetAsync(Url(route, repo) + parameters);
+        Assert.Equal((HttpStatusCode.OK, "text/event-stream"), (response.StatusCode, response.Content.Headers.ContentType?.MediaType));
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.EndsWith("\n\n", text);
+        return text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries).Select(message =>
+        {
+            Assert.StartsWith("data: ", message);
+            return JsonDocument.Parse(message["data: ".Length..]).RootElement;
+        }).ToList();
     }
 
     [Fact]
@@ -101,7 +192,7 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
         {
             foreach (var route in new[] { "config", "status", "cache/log", "cache/log/update", "modules", "folders", "coupling",
                          "change-coupling", "hidden-coupling", "team-alignment", "hotspots", "hotspots/aggregated",
-                         "bugfix-hotspots", "code" })
+                         "bugfix-hotspots", "trend-analysis", "code" })
             {
                 foreach (var path in new[] { folder.FullName, Path.Combine(folder.FullName, "missing") })
                 {
@@ -123,15 +214,6 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
         var xRay = await _client.GetAsync("/api/x-ray?file=A/One.cs");
         Assert.Equal(HttpStatusCode.NotFound, xRay.StatusCode);
         Assert.Contains("/api/x-ray is not available", await MessageOf(xRay));
-
-        var trend = await _client.GetAsync("/api/trend-analysis/stream?maxCommits=100");
-        Assert.Equal("text/event-stream", trend.Content.Headers.ContentType?.MediaType);
-        var events = await trend.Content.ReadAsStringAsync();
-        Assert.StartsWith("data: ", events);
-        Assert.EndsWith("\n\n", events);
-        var error = JsonDocument.Parse(events["data: ".Length..]).RootElement;
-        Assert.Equal("error", error.GetProperty("type").GetString());
-        Assert.Contains("not available", error.GetProperty("message").GetString());
     }
 
     private static string Url(string route, string repo) => $"/api/{route}?path={Uri.EscapeDataString(repo)}";

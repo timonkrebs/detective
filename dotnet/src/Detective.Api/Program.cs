@@ -1,8 +1,8 @@
+using Detective.Api;
 using Detective.Core;
 using Detective.Core.Analysis;
 using Detective.Core.Model;
 using System.Collections.Concurrent;
-using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -28,14 +28,22 @@ DetectiveEngine EngineFor(HttpRequest req)
     return engines.GetOrAdd(key, p => new DetectiveEngine(new AnalysisOptions { Path = p }));
 }
 
-static int? Positive(HttpRequest req, string name) => int.TryParse(req.Query[name], out var n) && n > 0 ? n : null;
+static int? Number(HttpRequest req, string name, int min = 1) => int.TryParse(req.Query[name], out var n) && n >= min ? n : null;
 
+// 0 commits stand for the whole history, which only the trend analysis does not look at by default.
 static Limits LimitsFrom(HttpRequest req) =>
-    new() { LimitCommits = Positive(req, "limitCommits"), LimitMonths = Positive(req, "limitMonths") };
+    new() { LimitCommits = Number(req, "limitCommits", min: 0), LimitMonths = Number(req, "limitMonths") };
 
-static int MinTogetherFrom(HttpRequest req) => Positive(req, "minTogether") ?? HiddenCouplingAnalyzer.DefaultMinTogether;
+static int MinTogetherFrom(HttpRequest req) => Number(req, "minTogether") ?? HiddenCouplingAnalyzer.DefaultMinTogether;
 
-static int MinFixesFrom(HttpRequest req) => Positive(req, "minFixes") ?? BugfixHotspotAnalyzer.DefaultMinFixes;
+static int MinFixesFrom(HttpRequest req) => Number(req, "minFixes") ?? BugfixHotspotAnalyzer.DefaultMinFixes;
+
+// The page of the trend analysis has a name of its own for the limit.
+static Limits TrendLimitsFrom(HttpRequest req)
+{
+    var limits = LimitsFrom(req);
+    return limits with { LimitCommits = Number(req, "maxCommits", min: 0) ?? limits.LimitCommits };
+}
 
 static HotspotCriteria CriteriaFrom(HttpRequest req) => new()
 {
@@ -66,7 +74,7 @@ app.MapPost("/api/config", (HttpRequest req, Config config) =>
 // The Angular app has pages for the hidden coupling and the bugfix hotspots, but shows them only if the
 // backend offers these analyses: the original one does not.
 app.MapGet("/api/status", (HttpRequest req) =>
-    Run(req, e => new { commits = e.CommitCount(), hiddenCoupling = true, bugfixHotspots = true }));
+    Run(req, e => new { commits = e.CommitCount(), hiddenCoupling = true, bugfixHotspots = true, xRay = false }));
 app.MapGet("/api/cache/log", (HttpRequest req) => Run(req, e => new { isStale = e.IsStale() }));
 app.MapMethods("/api/cache/log/update", new[] { "GET", "POST" },
     (HttpRequest req) => Run(req, e => { e.FillCache(); return new { }; }));
@@ -86,16 +94,11 @@ app.MapGet("/api/bugfix-hotspots", (HttpRequest req) =>
     Run(req, e => e.BugfixHotspots(MinFixesFrom(req), req.Query["module"].ToString(), LimitsFrom(req))));
 app.MapGet("/api/code", (HttpRequest req) => Run(req, e => e.CodeMetrics()));
 
-// ---- Not ported: trend analysis and its x-ray dialog ------------------------
-// The trend page listens to an event stream and shows the message of an "error" event.
-var noTrendAnalysis = JsonSerializer.Serialize(new
-{
-    type = "error",
-    message = "Trend analysis is not available in the .NET version of Detective.",
-    progress = 0,
-});
-app.MapGet("/api/trend-analysis/stream", () => Results.Text($"data: {noTrendAnalysis}\n\n", "text/event-stream"))
-    .ExcludeFromDescription();
+// ---- Trend analysis: the page listens to a stream of events -----------------
+app.MapGet("/api/trend-analysis", (HttpRequest req, CancellationToken cancel) =>
+    Run(req, e => TrendPage.From(e.TrendsOfAllFiles(TrendLimitsFrom(req), cancel: cancel))));
+app.MapGet("/api/trend-analysis/stream", (HttpRequest req, CancellationToken cancel) =>
+    TypedResults.ServerSentEvents(TrendPage.Stream(() => EngineFor(req), TrendLimitsFrom(req), cancel)));
 
 // Otherwise the fallback below would answer unknown API calls with the Angular app and status 200.
 app.Map("/api/{**rest}", (HttpRequest req) => Results.Json(
