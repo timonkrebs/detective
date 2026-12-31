@@ -5,6 +5,8 @@ export interface Status {
   bugfixHotspots?: boolean;
   /** False if the backend cannot take an X-Ray of a file, like the .NET one. */
   xRay?: boolean;
+  /** Says that a shallow clone lacks earlier changes. Only from the .NET backend. */
+  note?: string | null;
 }
 
 export const initStatus: Status = {

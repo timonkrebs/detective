@@ -43,4 +43,5 @@ export class NavComponent {
   private statusStore = inject(StatusStore);
   hiddenCoupling = this.statusStore.hiddenCoupling;
   bugfixHotspots = this.statusStore.bugfixHotspots;
+  note = this.statusStore.note;
 }

@@ -13,6 +13,7 @@ export class StatusStore {
   readonly hiddenCoupling = computed(() => !!this.status().hiddenCoupling);
   readonly bugfixHotspots = computed(() => !!this.status().bugfixHotspots);
   readonly xRay = computed(() => this.status().xRay !== false);
+  readonly note = computed(() => this.status().note);
 
   load(): void {
     this.statusService.loadStatus().subscribe((status) => {

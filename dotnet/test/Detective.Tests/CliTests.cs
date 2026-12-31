@@ -219,6 +219,22 @@ public class CliTests
     }
 
     [Fact]
+    public void Says_that_a_shallow_clone_lacks_earlier_changes()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Change("change", ("A/One.cs", "class One { int x; }"));
+        using var clone = repo.ShallowClone(1);
+
+        const string note = "note: This clone is shallow: it lacks changes up to ";
+        var (_, output, error) = Run(clone.Path, "-a", "hotspots");
+        Assert.Contains("(none)", output); // which would look like an answer otherwise
+        Assert.Contains(note, error);
+        Assert.Contains(note, Run(clone.Path, "--check", "HEAD").Error);
+        foreach (var analysis in new[] { "coupling", "code" }) Assert.DoesNotContain(note, Run(clone.Path, "-a", analysis).Error); // do not look at the changes
+        Assert.DoesNotContain(note, Run(repo.Path, "-a", "hotspots").Error);
+    }
+
+    [Fact]
     public void In_GitHub_Actions_results_show_up_next_to_the_changed_file()
     {
         using var repo = new TempGitRepo();

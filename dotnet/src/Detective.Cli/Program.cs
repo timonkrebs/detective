@@ -24,7 +24,7 @@ static int Check(CliOptions options)
     var result = engine.Check(options.Check, options.Limits);
 
     Console.Error.WriteLine($"Detective .NET — comparing {engine.RepoPath} with {result.Base[..7]} on {options.Check}");
-    if (result.IsHistoryIncomplete) Console.Error.WriteLine("note: this clone is shallow, so only a part of the earlier changes is known");
+    WriteNote(engine);
 
     var writer = new ResultWriter(options.Json);
     writer.Check(result);
@@ -45,6 +45,8 @@ static void Analyze(CliOptions options)
         engine.FillCache();
     }
 
+    if (options.Analysis is not ("coupling" or "code")) WriteNote(engine); // these two do not look at the history
+
     var limits = options.Limits;
     var criteria = new HotspotCriteria { Module = options.Module, MinScore = options.MinScore, Metric = options.Metric };
     var writer = new ResultWriter(options.Json);
@@ -59,6 +61,12 @@ static void Analyze(CliOptions options)
     if (Wanted("trend-analysis")) writer.TrendAnalysis(engine.Trends(options.Module, limits));
     if (Wanted("code")) writer.Code(engine.CodeMetrics());
     writer.Finish();
+}
+
+// Without the whole history, few or no results do not mean that everything is fine.
+static void WriteNote(DetectiveEngine engine)
+{
+    if (engine.NoteOnHistory() is { } note) Console.Error.WriteLine($"note: {note}");
 }
 
 /// <summary>Parsed command-line options.</summary>
