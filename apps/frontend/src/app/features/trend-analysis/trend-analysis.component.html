@@ -107,7 +107,7 @@
                   fullPath: node.fullPath,
                   isFile: node.isFile,
                   changeFreq: node.changeFreq,
-                  avgComplexity: node.avgComplexity
+                  complexity: node.complexity
                 }"
                 [isSelected]="fileTreeStore.selectedFile() === node.fullPath"
                 (nodeClick)="selectNode($event)"
@@ -138,8 +138,12 @@
         } @else {
         <div class="empty-state">
           <mat-icon>folder_open</mat-icon>
+          @if (fileTreeStore.isAnalyzing()) {
+          <p>Analyzing the history ...</p>
+          } @else {
           <p>No trend data available</p>
           <p class="hint">Start an analysis to see file trends</p>
+          }
         </div>
         }
       </div>
@@ -165,6 +169,7 @@
           [folderMetrics]="folderMetrics"
         ></app-trend-metrics-card>
 
+        @if (folderMetrics.complexityTrend.length) {
         <!-- Aggregated Complexity Trend Chart -->
         <app-trend-chart
           chartType="folder-complexity"
@@ -173,10 +178,8 @@
             sizeTrend: folderMetrics?.sizeTrend || [],
             fileCount: folderMetrics?.fileCount || 0
           }"
-          title="📊 Folder Average Complexity Trend"
-          description="Average complexity across all {{
-            folderMetrics?.fileCount || 0
-          }} files in this folder"
+          title="📊 Folder Total Complexity Trend"
+          description="Combined complexity of the analyzed files that are in this folder today"
           [height]="300"
           [folderFileCount]="folderMetrics?.fileCount"
         >
@@ -191,11 +194,14 @@
             fileCount: folderMetrics?.fileCount || 0
           }"
           title="📈 Folder Total Size Trend"
-          description="Combined lines of code from all files in this folder"
+          description="Combined lines of code of the analyzed files that are in this folder today"
           [height]="300"
           [folderFileCount]="folderMetrics?.fileCount"
         >
         </app-trend-chart>
+        } @else if (fileTreeStore.isComplete()) {
+        <p>None of the analyzed commits changed a file in this folder.</p>
+        }
 
         <!-- Files in Folder List -->
         <div class="folder-files-section">
@@ -219,6 +225,7 @@
               <h3>{{ filePath || '' | fileName }}</h3>
               <p class="file-path">{{ filePath || '' }}</p>
             </div>
+            @if (xRay()) {
             <div class="file-actions">
               <button
                 mat-icon-button
@@ -229,12 +236,14 @@
                 <mat-icon>open_in_new</mat-icon>
               </button>
             </div>
+            }
           </div>
         </div>
 
         @let trend = fileTreeStore.selectedFileTrend(); @if (trend) {
         <app-trend-metrics-card [fileTrend]="trend"></app-trend-metrics-card>
 
+        @if (trend.complexityTrend.length) {
         <!-- Complexity Trend Chart -->
         <app-trend-chart
           chartType="complexity"
@@ -252,6 +261,9 @@
           [height]="300"
         >
         </app-trend-chart>
+        } @else if (fileTreeStore.isComplete()) {
+        <p>None of the analyzed commits changed this file.</p>
+        }
 
         <!-- Recent Commits Table -->
         @if (trend.commits && trend.commits.length > 0) {

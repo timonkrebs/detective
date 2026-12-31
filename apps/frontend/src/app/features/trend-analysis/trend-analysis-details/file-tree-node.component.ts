@@ -9,7 +9,7 @@ export interface FileNodeData {
   fullPath?: string;
   isFile: boolean;
   changeFreq?: number;
-  avgComplexity?: number;
+  complexity?: number;
   fileCount?: number;
 }
 
@@ -27,7 +27,7 @@ export interface FileNodeData {
       <span class="file-name">{{ nodeData().name }}</span>
       <div class="file-metrics">
         <span class="change-freq">{{ nodeData().changeFreq }}×</span>
-        <span class="complexity">C: {{ nodeData().avgComplexity }}</span>
+        <span class="complexity">C: {{ nodeData().complexity }}</span>
       </div>
     </div>
   `,

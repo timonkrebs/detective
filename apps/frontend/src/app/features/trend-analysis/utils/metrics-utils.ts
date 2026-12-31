@@ -1,6 +1,6 @@
 import { FileTrend } from '../../../model/trend-analysis-result';
 
-import { aggregateTrendData } from './trend-utils';
+import { aggregateTrendData, getLatestState } from './trend-utils';
 
 /**
  * Calculate comprehensive metrics for a collection of files in a folder
@@ -41,20 +41,23 @@ function calculateFileMetrics(files: FileTrend[]) {
   let totalComplexity = 0;
   let totalSize = 0;
   let totalChanges = 0;
+  let totalChangeFrequency = 0;
   let maxComplexity = -Infinity;
   let minComplexity = Infinity;
 
   // Single pass through all files
   for (const file of files) {
-    totalComplexity += file.averageComplexity;
-    totalSize += file.averageSize;
+    const { complexity, lines } = getLatestState(file);
+    totalComplexity += complexity;
+    totalSize += lines;
     totalChanges += file.totalChanges;
+    totalChangeFrequency += file.changeFrequency;
 
-    if (file.averageComplexity > maxComplexity) {
-      maxComplexity = file.averageComplexity;
+    if (complexity > maxComplexity) {
+      maxComplexity = complexity;
     }
-    if (file.averageComplexity < minComplexity) {
-      minComplexity = file.averageComplexity;
+    if (complexity < minComplexity) {
+      minComplexity = complexity;
     }
   }
 
@@ -66,7 +69,7 @@ function calculateFileMetrics(files: FileTrend[]) {
     minComplexity: roundToTwoDecimals(minComplexity),
     avgSize: Math.round(totalSize / fileCount),
     totalChanges,
-    avgChangeFreq: roundToTwoDecimals(totalChanges / fileCount),
+    avgChangeFreq: roundToTwoDecimals(totalChangeFrequency / fileCount),
   };
 }
 

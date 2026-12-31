@@ -15,6 +15,7 @@ import { MatToolbarModule } from '@angular/material/toolbar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatTreeModule } from '@angular/material/tree';
 
+import { StatusStore } from '../../data/status.store';
 import { FileNamePipe } from '../../ui/file-name.pipe';
 import { ResizerComponent } from '../../ui/resizer/resizer.component';
 
@@ -61,6 +62,7 @@ import { XRayDialogComponent } from './x-ray/x-ray-dialog.component';
 })
 export class TrendAnalysisComponent {
   protected fileTreeStore = inject(FileTreeStore);
+  protected xRay = inject(StatusStore).xRay;
   private dialog = inject(MatDialog);
 
   leftPanelWidth = signal(350);

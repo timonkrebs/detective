@@ -116,6 +116,8 @@ export const FileTreeStore = signalStore(
       topComplexityIncreases,
       topSizeIncreases,
       progress: computed(() => trendAnalysisStore.progress()),
+      isAnalyzing: computed(() => trendAnalysisStore.isAnalyzing()),
+      isComplete: computed(() => trendAnalysisStore.isComplete()),
       // Computed metrics for selected folder
       selectedFolderMetrics: computed(() => {
         const folderPath = store.selectedFolder();
@@ -148,7 +150,7 @@ export const FileTreeStore = signalStore(
 
       fileCountDisplay: computed(() => {
         const totalFiles = files().length;
-        const displayedFiles = treeData().length;
+        const displayedFiles = filteredFiles().length;
 
         return {
           totalFiles,

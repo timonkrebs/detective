@@ -23,6 +23,8 @@ export interface FileTrend {
   averageSize: number;
   totalChanges: number;
   commits: CommitMetric[];
+  /** Whether one of the commits added the file; the TypeScript backend does not tell. */
+  isNew?: boolean;
   complexityTrend: TrendPoint[];
   sizeTrend: TrendPoint[];
 }

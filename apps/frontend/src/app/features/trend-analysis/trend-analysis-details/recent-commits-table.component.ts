@@ -44,7 +44,7 @@ export interface CommitData {
 
           <ng-container matColumnDef="message">
             <mat-header-cell *matHeaderCellDef>Message</mat-header-cell>
-            <mat-cell *matCellDef="let commit" class="message-cell">
+            <mat-cell *matCellDef="let commit">
               <span class="commit-message" [title]="commit.message">{{
                 commit.message
               }}</span>
@@ -98,15 +98,38 @@ export interface CommitData {
         border-radius: 8px;
       }
 
-      .message-cell {
-        max-width: 300px;
+      .mat-column-commit,
+      .mat-column-complexity {
+        flex: 0 0 90px;
+      }
+
+      .mat-column-date {
+        flex: 0 0 95px;
+      }
+
+      .mat-column-changes {
+        flex: 0 0 105px;
+      }
+
+      .mat-column-lines {
+        flex: 0 0 64px;
+      }
+
+      .mat-column-author {
+        flex: 1 0 70px;
+      }
+
+      .mat-column-message {
+        flex: 3 0 120px;
       }
 
       .commit-message {
-        display: block;
-        white-space: nowrap;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
         overflow: hidden;
-        text-overflow: ellipsis;
+        font-size: 12px;
+        line-height: 16px;
       }
 
       .added {
@@ -137,7 +160,7 @@ export class RecentCommitsTableComponent {
   displayCommits = computed(() => {
     const rawMetrics = this.commitMetrics();
     if (rawMetrics?.length) {
-      return rawMetrics;
+      return [...rawMetrics].reverse(); // the latest first
     }
 
     return [];

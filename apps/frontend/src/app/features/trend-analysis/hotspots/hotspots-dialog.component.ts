@@ -9,6 +9,7 @@ import {
 import { MatIconModule } from '@angular/material/icon';
 import { MatTabsModule } from '@angular/material/tabs';
 
+import { StatusStore } from '../../../data/status.store';
 import { FileTreeStore } from '../file-tree.store';
 import { XRayDialogComponent } from '../x-ray/x-ray-dialog.component';
 
@@ -43,7 +44,7 @@ import { XRayDialogComponent } from '../x-ray/x-ray-dialog.component';
                 <div class="cell delta">Δ Complexity</div>
               </div>
               @for (item of topComplexity(); track item.filePath) {
-              <div class="row clickable" (click)="openXRay(item.filePath)">
+              <div class="row clickable" (click)="open(item.filePath)">
                 <div class="cell path" [title]="item.filePath">
                   {{ item.filePath }}
                 </div>
@@ -61,7 +62,7 @@ import { XRayDialogComponent } from '../x-ray/x-ray-dialog.component';
                 <div class="cell delta">Δ LOC</div>
               </div>
               @for (item of topSize(); track item.filePath) {
-              <div class="row clickable" (click)="openXRay(item.filePath)">
+              <div class="row clickable" (click)="open(item.filePath)">
                 <div class="cell path" [title]="item.filePath">
                   {{ item.filePath }}
                 </div>
@@ -157,6 +158,7 @@ export class HotspotsDialogComponent {
   private dialogRef = inject(MatDialogRef<HotspotsDialogComponent>);
   private dialog = inject(MatDialog);
   protected fileTreeStore = inject(FileTreeStore);
+  private xRay = inject(StatusStore).xRay;
 
   protected topComplexity = computed(() =>
     this.fileTreeStore.topComplexityIncreases()
@@ -167,8 +169,17 @@ export class HotspotsDialogComponent {
     this.dialogRef.close();
   }
 
-  openXRay(filePath: string): void {
-    if (!filePath) return;
+  open(filePath: string): void {
+    if (this.xRay()) {
+      this.openXRay(filePath);
+    } else {
+      this.fileTreeStore.expandPathToFile(filePath);
+      this.fileTreeStore.selectFile(filePath);
+    }
+    this.close();
+  }
+
+  private openXRay(filePath: string): void {
     this.dialog.open(XRayDialogComponent, {
       data: { filePath },
       width: '90vw',
@@ -176,6 +187,5 @@ export class HotspotsDialogComponent {
       maxHeight: '80vh',
       autoFocus: false,
     });
-    this.close();
   }
 }

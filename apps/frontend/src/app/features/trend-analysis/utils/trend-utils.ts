@@ -1,98 +1,97 @@
 import { FileTrend } from '../../../model/trend-analysis-result';
 
+interface FileState {
+  complexity: number;
+  lines: number;
+}
+
 /**
  * Aggregates trend data from multiple files into a single trend
- * Calculates average complexity and total size for each date
- * Optimized to use a single pass through the data
+ * Calculates total complexity and size after each commit. Most files were not
+ * part of it, but they are still there, as they were before. An average would
+ * fall with every small file that is added, although nothing became simpler.
  */
 export function aggregateTrendData(files: FileTrend[]) {
-  if (files.length === 0) {
-    return { complexityTrend: [], sizeTrend: [] };
-  }
+  const complexityTrend: {
+    commit: string;
+    date: string;
+    complexity: number;
+  }[] = [];
+  const sizeTrend: { commit: string; date: string; lines: number }[] = [];
 
-  // Single pass to collect all metrics by date
-  const dateMetrics = new Map<
-    string,
-    {
-      commit: string;
-      totalComplexity: number;
-      complexityCount: number;
-      totalLines: number;
-    }
-  >();
+  const states = new Map<FileTrend, FileState>();
+  let totalComplexity = 0;
+  let totalLines = 0;
 
-  // Process all files and their trends in a single pass
+  const update = (file: FileTrend, state: FileState) => {
+    const before = states.get(file) ?? { complexity: 0, lines: 0 };
+    totalComplexity += state.complexity - before.complexity;
+    totalLines += state.lines - before.lines;
+    states.set(file, state);
+  };
+
   for (const file of files) {
-    // Process complexity trends
-    for (const trend of file.complexityTrend) {
-      if (trend.complexity === undefined) continue;
-
-      const metrics = dateMetrics.get(trend.date);
-      if (metrics) {
-        metrics.totalComplexity += trend.complexity;
-        metrics.complexityCount++;
-      } else {
-        dateMetrics.set(trend.date, {
-          commit: trend.commit,
-          totalComplexity: trend.complexity,
-          complexityCount: 1,
-          totalLines: 0,
-        });
-      }
-    }
-
-    // Process size trends
-    for (const trend of file.sizeTrend) {
-      if (trend.lines === undefined) continue;
-
-      const metrics = dateMetrics.get(trend.date);
-      if (metrics) {
-        metrics.totalLines += trend.lines;
-        // Update commit if not set (in case size trend appears before complexity trend)
-        if (!metrics.commit) {
-          metrics.commit = trend.commit;
-        }
-      } else {
-        dateMetrics.set(trend.date, {
-          commit: trend.commit,
-          totalComplexity: 0,
-          complexityCount: 0,
-          totalLines: trend.lines,
-        });
-      }
-    }
+    const state = getInitialState(file);
+    if (state) update(file, state);
   }
 
-  // Sort dates once
-  const sortedDates = Array.from(dateMetrics.keys()).sort();
+  const changes = files
+    .flatMap((file) =>
+      file.complexityTrend.map(({ commit, date }, i) => ({
+        file,
+        commit,
+        date,
+        state: getState(file, i),
+      }))
+    )
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
-  // Pre-allocate arrays for better performance
-  const complexityTrend = new Array(sortedDates.length);
-  const sizeTrend = new Array(sortedDates.length);
+  const addPoint = (commit: string, date: string) => {
+    complexityTrend.push({ commit, date, complexity: totalComplexity });
+    sizeTrend.push({ commit, date, lines: totalLines });
+  };
 
-  // Build both trends in a single pass
-  for (let i = 0; i < sortedDates.length; i++) {
-    const date = sortedDates[i];
-    const metrics = dateMetrics.get(date);
-    if (!metrics) continue; // Should not happen, but handle gracefully
-
-    complexityTrend[i] = {
-      date,
-      complexity:
-        metrics.complexityCount > 0
-          ? Math.round(
-              (metrics.totalComplexity / metrics.complexityCount) * 100
-            ) / 100
-          : 0,
-      commit: metrics.commit,
-    };
-
-    sizeTrend[i] = {
-      date,
-      lines: metrics.totalLines,
-      commit: metrics.commit,
-    };
+  const [first] = changes;
+  // Nothing else shows what was there before the first new file
+  if (first && !states.has(first.file) && totalLines) {
+    addPoint('start', first.date);
   }
+  changes.forEach(({ file, commit, date, state }, i) => {
+    update(file, state);
+    if (changes[i + 1]?.date === date) return; // the commit changed more files
+    addPoint(commit, date);
+  });
 
   return { complexityTrend, sizeTrend };
+}
+
+/** What a file is like today; its averages include all earlier versions. */
+export function getLatestState(file: FileTrend): FileState {
+  return file.complexityTrend.length
+    ? getState(file, file.complexityTrend.length - 1)
+    : { complexity: file.averageComplexity, lines: file.averageSize };
+}
+
+/** What a file was like before all commits, unless one of them added it. */
+function getInitialState(file: FileTrend): FileState | undefined {
+  if (file.complexityTrend.length) {
+    return isAdded(file) ? undefined : getState(file, 0);
+  }
+  // The TypeScript backend knows nothing about files that did not change
+  return file.averageSize ? getLatestState(file) : undefined;
+}
+
+/** The total number of lines includes the empty one after the last line break. */
+function isAdded({ isNew, commits: [first] }: FileTrend): boolean {
+  return (
+    isNew ??
+    (first?.linesRemoved === 0 && first.linesAdded >= first.totalLines - 1)
+  );
+}
+
+function getState(file: FileTrend, index: number): FileState {
+  return {
+    complexity: file.complexityTrend[index].complexity ?? 0,
+    lines: file.sizeTrend[index]?.lines ?? 0,
+  };
 }

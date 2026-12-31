@@ -14,7 +14,7 @@ export {
 export { childrenAccessor, isExpandable, getNodePath } from './tree-accessors';
 
 // Trend data aggregation utilities
-export { aggregateTrendData } from './trend-utils';
+export { aggregateTrendData, getLatestState } from './trend-utils';
 
 // Metrics calculation utilities
 export { calculateFolderMetrics } from './metrics-utils';

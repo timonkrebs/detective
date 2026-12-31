@@ -228,6 +228,7 @@ export class HotspotCityComponent {
 
   onBuildingClick(meta: City3DMeta): void {
     if (meta.kind === 'file') {
+      if (!this.statusStore.xRay()) return;
       this.dialog.open(XRayDialogComponent, {
         data: { filePath: meta.filePath },
         width: '95%',
