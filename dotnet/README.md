@@ -8,7 +8,8 @@ desktop app whose reactive state is built on
 
 Where the original analyzes TypeScript/Angular workspaces and renders in Angular
 with `@ngrx/signals`, this port analyzes C# projects and Angular code and renders in
-WPF with MemoizR signals and memos.
+WPF with MemoizR signals and memos. AI assistants can use it as well, as an
+[MCP server](#ai-assistants-mcp).
 
 ## What it does
 
@@ -98,6 +99,11 @@ A `config.json` that already exists keeps its modules and files. To add new proj
 remove the entry `scopes`, and for Angular code `filter.files` as well: they are detected as
 long as they are missing.
 
+Clone the repository with its whole history. In a shallow clone (`--depth`), the commits it
+begins with do not count, because Git shows them as if they had added all files. The results
+then come with a note that earlier changes are missing. In a partial clone (`--filter`), Git
+has to fetch the old versions of the files first, which can take long.
+
 ## Solution layout
 
 ```
@@ -105,17 +111,18 @@ dotnet/
   src/
     Detective.Core/        net10.0          Analysis engine (git, Roslyn, TypeScript). No UI deps.
     Detective.ViewModels/  net10.0          Reactive store built on MemoizR.
+    Detective.Mcp/         net10.0          Tools for AI assistants, part of the Cli and the Api.
     Detective.Api/         net10.0          ASP.NET Core Web API + Angular host.
     Detective.Cli/         net10.0          Console runner (great for CI / headless).
     Detective.Wpf/         net10.0-windows  WPF/XAML shell (runs on Windows only).
   test/
-    Detective.Tests/       net10.0          xUnit tests for Core, ViewModels, Api and Cli.
+    Detective.Tests/       net10.0          xUnit tests for Core, ViewModels, Mcp, Api and Cli.
   action.yml                                GitHub Action that checks pull requests with the Cli.
 ```
 
-`Core`, `ViewModels`, `Api`, `Cli` and the tests are plain `net10.0` and build/run
+`Core`, `ViewModels`, `Mcp`, `Api`, `Cli` and the tests are plain `net10.0` and build/run
 on any platform. Only `Detective.Wpf` is Windows-only. The same `Detective.Core`
-engine powers all three front ends (CLI, WPF, Web/Angular) — no duplicated logic.
+engine powers all front ends (CLI, WPF, Web/Angular, MCP) — no duplicated logic.
 
 ## How MemoizR powers the UI
 
@@ -167,9 +174,11 @@ dotnet run --project src/Detective.Cli -- --path /path/to/repo --analysis all
 
 Useful options:
 `--analysis coupling|change-coupling|hidden-coupling|hotspots|bugfix-hotspots|team-alignment|trend-analysis|code|all`,
-`--check <branch>`, `--limit-commits N`, `--limit-months N`, `--min-score N`, `--min-together N`,
+`--check <branch>`, `--mcp`, `--limit-commits N`, `--limit-months N`, `--min-score N`, `--min-together N`,
 `--min-fixes N`, `--metric McCabe|Length`, `--module <scope>`, `--by-user`, `--demo`, `--json`,
-`--fill-cache`. (`--help` for the full list.)
+`--fill-cache`. (`--help` for the full list.) `--module` also takes any other folder, with
+everything in it. For a module that has others inside, `/**` at the end includes them:
+`--module 'apps/frontend/**'`.
 
 For scripts: `--json` prints one JSON document, with `--analysis all` an object that holds
 the result of each analysis. Wrong arguments and failed analyses print an error message to
@@ -285,6 +294,100 @@ jobs:
 For that, the configuration must be part of the repository (`git add -f` if `.detective`
 is ignored), but not the cache `.detective/dotnet/log`. It may consist of the rules alone:
 as long as it does not list any `scopes`, the modules are detected in each run.
+
+### AI assistants (MCP)
+
+An AI assistant that changes code reads the code, but not its history. With this server for the
+[Model Context Protocol](https://modelcontextprotocol.io), assistants such as Claude Code or
+Codex can ask Detective themselves:
+
+| Tool | Question it answers |
+| --- | --- |
+| `inspect_files` | What should I know before I change these files? Which earlier commits may have done something similar, which other files often change along, which commits fixed a bug in them, which changes made them more complex, and what must they not use? |
+| `check_changes` | Did I forget a file, or break a rule? The same as `--check`. |
+| `hotspots`, `bugfix_hotspots`, `trend_analysis`, `hidden_coupling`, `team_alignment` | The analyses of these names |
+| `module_coupling` | The coupling and the change coupling of the modules in one |
+
+```bash
+cd dotnet
+dotnet publish src/Detective.Cli -c Release -o /path/to/detective
+
+# Claude Code, in every repository
+claude mcp add --scope user detective -- dotnet /path/to/detective/Detective.Cli.dll --mcp
+
+# Codex
+codex mcp add detective -- dotnet /path/to/detective/Detective.Cli.dll --mcp
+```
+
+Other assistants need the same command in their configuration. The server analyzes the
+repository it is started in, or the one that `--path` names. That is necessary for apps that do
+not work in a folder:
+
+```json
+{
+  "mcpServers": {
+    "detective": {
+      "command": "dotnet",
+      "args": ["/path/to/detective/Detective.Cli.dll", "--mcp", "--path", "/path/to/repo"]
+    }
+  }
+}
+```
+
+The server tells the assistant when to use which tool, so there is nothing else to set up.
+Asking for it works, too: "What do I have to know before I change `Context.cs`?" This is what
+the assistant gets to see for this file of the MemoizR repository (excerpt):
+
+```json
+{
+  "earlierChanges": [{
+    "commit": "23c862a", "date": "2026-07-15",
+    "message": "Round 2 overhead reduction: mutex-free clean tracked reads, lazy causality stamps, stamp opt-out (#149)",
+    "ofTheseFiles": 1,
+    "alsoChanged": ["MemoizR/EagerRelativeSignal.cs", "MemoizR/MemoFactory.cs", "MemoizR/MemoHandlR.cs"],
+    "alsoAdded": ["MemoizR.Tests/CausalityStampOptOutTests.cs"]
+  }],
+  "changedAlong": [{
+    "file": "MemoizR.Reactive/ReactionBase.cs", "with": "MemoizR/Context.cs", "together": "13 of 19 commits",
+    "latest": { "commit": "2160577", "date": "2026-07-09", "message": "Reduce hot-path overhead in the core engine (#146)" }
+  }],
+  "files": [{
+    "file": "MemoizR/Context.cs", "module": "MemoizR", "complexity": 56, "commits": 42, "lastChange": "2026-07-15",
+    "bugfixes": {
+      "percent": 12, "commits": 5,
+      "latest": [{ "commit": "a9e2890", "date": "2026-06-19", "message": "Factor out evaluation-lock scaffold and fix RemoveParentObservers (#133)" }]
+    },
+    "trend": {
+      "complexityBefore": 9, "complexityAfter": 56,
+      "biggestSteps": [{ "commit": "31548a1", "date": "2026-07-03", "rise": 18, "message": "… primitives to prepare MemoizR for glitch-free synchronization … (#117)" }]
+    }
+  }]
+}
+```
+
+- `earlierChanges` are the three commits that changed most of the files in question; of those that
+  changed equally many, the latest. `git show` tells the assistant how something similar was done.
+  Commits that changed one of the files and nothing else only come after the others. For a new
+  file, the commits count that added one with the same extension in the same folder, or else in
+  the nearest folder above it.
+- `changedAlong` names up to ten other files, the strongest signs first. At least 3 of the latest
+  30 commits to one of the files in question changed both, and that has to be a good part of them.
+  Commits from before the other file was added do not matter, and those of more than 20 files
+  count less. All of this is much looser than the check, because the assistant can find out
+  whether the other file has to change this time.
+
+Both name files of all kinds, such as templates or translations, but none that a `!` pattern in
+`filter.files` excludes. You can still ask about such a file. Commits of more than 200 files do
+not count.
+
+The server only reads: it writes neither a configuration nor a cache into the repository, but
+uses what is there. It notices when the code has changed. The coupling, the hidden coupling and a
+check with rules then analyze it again, which can take a minute or two in a large repository.
+
+The web API has the same tools at `http://localhost:3334/mcp`, for the repository it analyzes or,
+with `?path=`, for another one:
+`claude mcp add --transport http detective http://localhost:3334/mcp`. For safety, it only
+answers there when it is called `localhost` or `127.0.0.1`.
 
 ### WPF app (Windows)
 
