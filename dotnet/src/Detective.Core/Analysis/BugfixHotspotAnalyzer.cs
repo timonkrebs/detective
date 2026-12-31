@@ -21,16 +21,26 @@ public static partial class BugfixHotspotAnalyzer
     public static List<BugfixHotspot> Calc(
         string log, Config config, int minFixes, string module, Limits limits, Func<string, bool> exists)
     {
-        var modules = new ModuleMap(config.Scopes);
         var inModule = HotspotAnalyzer.ModuleFilter(module, config.Scopes);
+        var (commits, fixes) = Count(log, config, limits);
+
+        return (from file in fixes
+                where file.Value.Count >= minFixes && inModule(file.Key) && exists(file.Key)
+                let hotspot = new BugfixHotspot(file.Key, commits[file.Key], file.Value)
+                orderby hotspot.Percent descending, hotspot.Fixes.Count descending
+                select hotspot).ToList();
+    }
+
+    /// <summary>For each file, how many commits changed it, and those of them that fixed a bug.</summary>
+    internal static (Dictionary<string, int> Commits, Dictionary<string, List<Bugfix>> Fixes) Count(string log, Config config, Limits limits)
+    {
         var commits = new Dictionary<string, int>();
         var fixes = new Dictionary<string, List<Bugfix>>();
-
         GitLogParser.Parse(log, entry =>
         {
             // A commit that changes more files, such as a new code style, hardly fixed a bug in each of them.
             var fix = entry.Body.Count <= HiddenCouplingAnalyzer.MaxFilesPerCommit && IsFix(entry.Header.Message)
-                ? new Bugfix(entry.Header.Date, entry.Header.Message)
+                ? new Bugfix(entry.Header.Date, entry.Header.Hash, entry.Header.Message)
                 : null;
             foreach (var file in entry.Body.Select(change => change.Path).Distinct())
             {
@@ -40,13 +50,7 @@ public static partial class BugfixHotspotAnalyzer
                 ofFile.Add(fix);
             }
         }, new ParseOptions { Limits = limits, Filter = config.Filter });
-
-        return (from file in fixes
-                where file.Value.Count >= minFixes
-                      && modules.IndexOf(file.Key) >= 0 && inModule(file.Key) && exists(file.Key)
-                let hotspot = new BugfixHotspot(file.Key, commits[file.Key], file.Value)
-                orderby hotspot.Percent descending, hotspot.Fixes.Count descending
-                select hotspot).ToList();
+        return (commits, fixes);
     }
 
     private static bool IsFix(string message) =>

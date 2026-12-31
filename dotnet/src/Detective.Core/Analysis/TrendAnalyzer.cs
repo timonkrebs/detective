@@ -14,7 +14,7 @@ namespace Detective.Core.Analysis;
 /// </summary>
 public sealed class TrendAnalyzer
 {
-    // Whoever changes this: the README, the help of the CLI and the WPF app name it, too.
+    // Whoever changes this: the README, the help of the CLI, the description of the MCP tool and the WPF app name it, too.
 
     /// <summary>How many commits count when nothing else is asked for: the question is what happened lately.</summary>
     public const int DefaultCommits = 100;
@@ -47,7 +47,7 @@ public sealed class TrendAnalyzer
         var startCommit = count < commits.Count ? commits[count].Hash : null;
 
         // The log filters do not apply: the values would change for no apparent reason.
-        var log = _git.GetMainLine(commits[0].Hash, "--raw", "--no-abbrev", $"--max-count={count}");
+        var log = _git.GetMainLine(commits[0].Hash, "--no-abbrev", $"--max-count={count}");
         var merges = new Merges(
             _git.GetCommits(commits[0].Hash, after: startCommit), commits.Take(count).Select(commit => commit.Hash).ToList(), _git);
 

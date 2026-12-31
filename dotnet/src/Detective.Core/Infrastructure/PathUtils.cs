@@ -20,6 +20,14 @@ public static class PathUtils
     /// <summary>Always-forward-slash path normalization, matching git log output.</summary>
     public static string ToPosix(string path) => path.Replace('\\', '/');
 
+    /// <summary>
+    /// A path as Git names it, relative to the root of the repository. What is outside of it keeps its leading <c>..</c>,
+    /// or its drive on Windows.
+    /// </summary>
+    /// <param name="path">Relative to the root as well, or absolute.</param>
+    public static string ToRepoPath(string repoPath, string path) =>
+        ToPosix(Path.TrimEndingDirectorySeparator(Path.GetRelativePath(repoPath, Path.GetFullPath(ToPosix(path), repoPath))));
+
     /// <summary>Resolves <c>.</c> and <c>..</c>; a path that leaves the repository keeps its leading <c>..</c>.</summary>
     public static string Normalize(string path)
     {

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using System.Text.Json;
 using Detective.Core;
 using Detective.Core.Model;
 
@@ -91,9 +92,7 @@ public class TrendAnalysisTests
         repo.Write("Old.cs", Code(6));
         repo.Write("New.cs", Code(2));
         repo.Commit("change");
-        using var clone = new TempGitRepo();
-        clone.Git("fetch", "-q", "--depth", "2", new Uri(repo.Path).AbsoluteUri, "HEAD:shallow");
-        clone.Git("checkout", "-q", "shallow");
+        using var clone = repo.ShallowClone(2);
 
         foreach (var limits in new[] { null, new Limits { LimitCommits = 0 }, new Limits { LimitCommits = 2 }, new Limits { LimitMonths = 1 } })
         {
@@ -112,6 +111,7 @@ public class TrendAnalysisTests
             clone.Git("fetch", "-q", "--depth", "3", new Uri(repo.Path).AbsoluteUri, "HEAD");
         }
         Assert.Equal((3, false), (Trends(clone).Commits, Trends(clone).IsHistoryIncomplete));
+        Assert.Equal(JsonSerializer.Serialize(Trends(repo)), JsonSerializer.Serialize(Trends(clone)));
     }
 
     [Fact]
@@ -120,9 +120,7 @@ public class TrendAnalysisTests
         using var repo = TempGitRepo.WithTwoProjects();
         repo.Write("A/One.cs", Code(6));
         repo.Commit("change");
-        using var clone = new TempGitRepo();
-        clone.Git("fetch", "-q", "--depth", "1", new Uri(repo.Path).AbsoluteUri, "HEAD:shallow");
-        clone.Git("checkout", "-q", "shallow");
+        using var clone = repo.ShallowClone(1);
 
         var result = Trends(clone);
 
@@ -500,7 +498,9 @@ public class TrendAnalysisTests
     [Theory]
     [InlineData("", "Api/Db/Order.cs Api/Order.cs Web/Page.cs")]
     [InlineData("Api", "Api/Order.cs")]
-    [InlineData("Api/", "Api/Order.cs")]
+    [InlineData("Api/", "Api/Order.cs")] // as a shell completes it
+    [InlineData("Api/**", "Api/Db/Order.cs Api/Order.cs")]
+    [InlineData("Tools", "Tools/Tool.cs")]
     [InlineData("Api/Db", "Api/Db/Order.cs")]
     public void A_module_can_be_selected(string module, string files)
     {

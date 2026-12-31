@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using Detective.Core.Infrastructure;
 
 namespace Detective.Core.Git;
@@ -15,12 +16,13 @@ public sealed class GitLogProvider
 
     // With -z, Git prints file names as they are, and the old and the new one of renamed files.
     // Otherwise it escapes umlauts and joins both names in a way that cannot always be undone.
+    // The numbers of lines (--numstat) do not say whether a file was added, but the raw format does.
     // The ISO-8601 author date (%aI) keeps date parsing culture-invariant on .NET.
-    // The options in the first line override settings of the user, such as log.showRoot.
+    // The options in the first line override settings of the user.
     private static readonly string[] LogCommand =
     {
-        "log", "--no-show-signature", "--encoding=UTF-8", "--root",
-        "-z", "--find-renames", "--numstat", "--pretty=format:\"%an <%ae>,%aI%x09%s\"",
+        "log", "--no-show-signature", "--encoding=UTF-8",
+        "-z", "--find-renames", "--raw", "--numstat", "--pretty=format:\"%an <%ae>,%aI%x09%s\"%H",
     };
 
     // One per repository, shared by all engines: whoever comes first fills the cache.
@@ -28,11 +30,14 @@ public sealed class GitLogProvider
 
     private readonly string _repoPath;
     private readonly string _cachePath;
+    private readonly bool _readOnly;
+    private (string Key, string Log)? _latest; // instead of the cache file, if that must not be written
 
-    public GitLogProvider(string repoPath)
+    public GitLogProvider(string repoPath, bool readOnly = false)
     {
         _repoPath = repoPath;
         _cachePath = Path.Combine(repoPath, CacheFile);
+        _readOnly = readOnly;
     }
 
     /// <summary>The root of the repository the folder belongs to, or null outside of git.</summary>
@@ -43,6 +48,10 @@ public sealed class GitLogProvider
                 return current.FullName;
         return null;
     }
+
+    /// <summary>True when the clone does not hold the whole history of all branches, see also <see cref="GetDateOfCutOff"/>.</summary>
+    public static bool IsShallow(string repoPath) =>
+        ProcessRunner.Git(repoPath, ["rev-parse", "--is-shallow-repository"]).Trim() == "true";
 
     public string CommitCount() => Git("rev-list", "--count", "HEAD").Trim();
 
@@ -59,11 +68,13 @@ public sealed class GitLogProvider
         lock (Locks.GetOrAdd(_repoPath, _ => new object()))
         {
             var key = CacheKey();
+            if (!forceRefresh && _latest?.Key == key) return _latest.Value.Log;
             using (var cache = forceRefresh ? null : OpenCache(key))
                 if (cache != null) return cache.ReadToEnd();
 
-            var log = Git(LogCommand);
-            WriteCache(key, log);
+            var log = Git([.. LogSettings(), .. LogCommand]);
+            if (_readOnly) _latest = (key, log);
+            else WriteCache(key, log);
             return log;
         }
     }
@@ -73,7 +84,13 @@ public sealed class GitLogProvider
     /// commits of the branch itself are left out. Not cached.
     /// </summary>
     public string GetMainLine(string commit, params string[] options) =>
-        Git(["-c", "log.diffMerges=separate", .. LogCommand, "--first-parent", "-m", .. options, commit]); // what -m shows is a setting, too
+        Git([.. LogSettings(), "-c", "log.diffMerges=separate", .. LogCommand, "--first-parent", "-m", .. options, commit]); // what -m shows is a setting, too
+
+    /// <summary>
+    /// The first commit adds all of its files. In a shallow clone, Git would say the same about each commit whose
+    /// predecessors are missing, and its author would seem to have written everything that was there before.
+    /// </summary>
+    private string[] LogSettings() => ["-c", "log.showRoot=" + (GetDateOfCutOff() == null ? "true" : "false")];
 
     /// <summary>
     /// Only the commits of <see cref="GetMainLine"/>, the latest first. The dates are not those of the authors but of
@@ -85,6 +102,23 @@ public sealed class GitLogProvider
             .Select(line => line.Split(' '))
             .Select(parts => (parts[0], GitLogParser.ToDate(parts[1])))
             .ToList();
+
+    /// <summary>
+    /// When the latest commit of the current branch was made whose predecessors a shallow clone lacks. Null if there is
+    /// none: only another branch was fetched with <c>--depth</c>, or that was enough to reach the very first commit.
+    /// </summary>
+    public DateTimeOffset? GetDateOfCutOff()
+    {
+        if (!File.Exists(ShallowFile())) return null;
+        return Git("log", "--no-show-signature", "--max-parents=0", "--format=%H %cI")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Split(' '))
+            .Select(commit => (Hash: commit[0], Date: (DateTimeOffset?)GitLogParser.ToDate(commit[1])))
+            .OrderByDescending(commit => commit.Date)
+            .FirstOrDefault(commit => IsCutOff(commit.Hash)).Date;
+    }
+
+    /// <summary>Where Git notes at which commits a shallow clone ends. In a complete one, there is no such file.</summary>
+    private string ShallowFile() => Path.Combine(_repoPath, Git("rev-parse", "--git-path", "shallow").TrimEnd('\n'));
 
     /// <summary>
     /// Whether a commit without known predecessors had some that this shallow clone lacks. To Git, such a
@@ -106,6 +140,33 @@ public sealed class GitLogProvider
         Git("diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=a", commit, other)
             .Split('\0', StringSplitOptions.RemoveEmptyEntries);
 
+    /// <summary>All files of the repository: without ignored ones and submodules, but with new files.</summary>
+    public HashSet<string> GetAllFiles() =>
+        Git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>All files of the latest commit, wherever they are now.</summary>
+    public HashSet<string> GetCommittedFiles() =>
+        Git("ls-tree", "-r", "-z", "--name-only", "HEAD").Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>The files that a sparse checkout leaves out of the working tree, although they are still there.</summary>
+    public HashSet<string> GetFilesLeftOut() =>
+        Git("ls-files", "-z", "-t").Split('\0').Where(entry => entry.StartsWith("S ")) // for "skip-worktree"
+            .Select(entry => entry[2..]).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The branch that changes are usually meant for, under one of the common names; null if there is none. With the
+    /// full name, such as <c>refs/remotes/origin/main</c>: a tag or another branch can be called <c>origin/main</c>, too.
+    /// </summary>
+    public string? FindMainBranch()
+    {
+        var names = new[] { "remotes/origin/HEAD", "remotes/origin/main", "remotes/origin/master", "heads/main", "heads/master" };
+        var branches = Git(["for-each-ref", "--format=%(refname) %(symref)", .. names.Select(name => "refs/" + name)])
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Split(' '))
+            .ToDictionary(branch => branch[0], branch => branch[1] == "" ? branch[0] : branch[1]); // HEAD stands for another one
+        return names.Select(name => branches.GetValueOrDefault("refs/" + name)).FirstOrDefault(branch => branch != null);
+    }
+
     /// <summary>The files of a commit and what Git calls their contents, without links and submodules.</summary>
     public Dictionary<string, string> GetFiles(string commit) =>
         Git("ls-tree", "-r", "-z", commit)
@@ -120,7 +181,13 @@ public sealed class GitLogProvider
     public void FillCache() => GetLog(forceRefresh: true);
 
     /// <summary>What the cached log depends on. Stored as the first line of the cache file.</summary>
-    private string CacheKey() => Git("log", "--no-show-signature", "-1", "--format=%H").Trim() + " " + string.Join(' ', LogCommand);
+    private string CacheKey()
+    {
+        var head = Git("log", "--no-show-signature", "-1", "--format=%H").Trim();
+        var edge = ShallowFile(); // whoever fetches older commits does not move HEAD
+        var end = File.Exists(edge) ? "until " + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(edge))) : "complete";
+        return string.Join(' ', [head, end, .. LogCommand]);
+    }
 
     /// <summary>The cached log, or null when it is missing or was written for another key.</summary>
     private StreamReader? OpenCache(string key)

@@ -19,7 +19,7 @@ public class BugfixHotspotTests
 
         Assert.Equal(("Map.cs", 4, 50), (hotspot.FileName, hotspot.Commits, hotspot.Percent));
         var date = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        Assert.Equal(new[] { new Bugfix(date, "Fix crash"), new Bugfix(date, "Fix wrong result") }, hotspot.Fixes);
+        Assert.Equal(new[] { new Bugfix(date, "", "Fix crash"), new Bugfix(date, "", "Fix wrong result") }, hotspot.Fixes);
         Assert.Empty(Calc(log, minFixes: 3));
     }
 
@@ -140,8 +140,8 @@ public class BugfixHotspotTests
     [InlineData("Api", "Api/Db/Order.cs Api/Order.cs")]
     [InlineData("Api/Db", "Api/Db/Order.cs")]
     [InlineData(@".\Api\Db\", "Api/Db/Order.cs")]
-    [InlineData("Tests", "")]
-    public void Only_files_in_a_module_count(string module, string expected)
+    [InlineData("Tests", "Tests/OrderTests.cs")]
+    public void Files_in_no_module_only_count_if_somebody_asks_for_their_folder(string module, string expected)
     {
         var log = Log(Commit("Fix it", "Api/Db/Order.cs", "Api/Order.cs", "Tests/OrderTests.cs", "Web/Page.cs"));
         var config = new Config { Scopes = { "Api", "Web" } };

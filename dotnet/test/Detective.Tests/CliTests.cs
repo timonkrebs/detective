@@ -193,6 +193,7 @@ public class CliTests
         Assert.Equal(1, json.RootElement.GetProperty("NewViolations").GetArrayLength());
         Assert.Equal(100, json.RootElement.GetProperty("MissingFiles")[0].GetProperty("Percent").GetInt32());
 
+        repo.Write("logo.png", "\0");
         repo.Commit("use B");
         repo.Write("temp/.gitkeep", "");
         var temp = Path.Combine(repo.Path, "temp");
@@ -200,6 +201,21 @@ public class CliTests
         Assert.Equal(0, exitCode);
         Assert.Contains("(older ones, which do not count: 1)", output);
         Assert.Empty(Directory.GetDirectories(temp, "detective-*")); // held the files before the change
+
+        // The files before the change need a place. Otherwise, a check also works where nobody can write, such as in a container.
+        temp = Path.Combine(repo.Path, "B", "Two.cs"); // a file, because Windows would create a missing folder
+        (exitCode, _, error) = RunIn(new() { ["TMPDIR"] = temp, ["TMP"] = temp }, repo.Path, "--check", "HEAD");
+        Assert.Equal(1, exitCode);
+        Assert.StartsWith($"error: The folder for temporary files, {temp}", error);
+        repo.Write(".detective/dotnet/config.json", "{}");
+        foreach (var place in new[] { temp, "." }) // the other one is relative to where the test runs, which is not where Git does
+        {
+            foreach (var file in new[] { "B/Two.cs", "logo.png" }) // Git has to look into them to see that they are still the same
+                File.SetLastWriteTimeUtc(Path.Combine(repo.Path, file), DateTime.UtcNow.AddDays(-1));
+            (exitCode, output, _) = RunIn(new() { ["TMPDIR"] = place, ["TMP"] = place }, repo.Path, "--check", "HEAD", "--json");
+            using var result = JsonDocument.Parse(output);
+            Assert.Equal((0, 2), (exitCode, result.RootElement.GetProperty("ChangedFiles").GetInt32())); // the configuration and temp/.gitkeep
+        }
     }
 
     [Fact]

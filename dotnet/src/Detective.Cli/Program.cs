@@ -164,7 +164,9 @@ internal sealed class CliOptions
                                       bug in the file (default: 3)
                   --metric <m>        McCabe | Length  (hotspot complexity)
               -m, --module <scope>    Restrict both kinds of hotspots and the trend
-                                      analysis to a module/scope
+                                      analysis to a module, or to any other folder
+                                      with everything in it. With /** at the end of
+                                      a module, the ones inside of it count, too.
                   --by-user           Team alignment broken down by user
                   --demo              Anonymize authors with demo users
                   --fill-cache        Force-refresh the git log cache

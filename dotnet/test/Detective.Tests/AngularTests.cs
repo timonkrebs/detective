@@ -209,6 +209,21 @@ public class AngularTests
     }
 
     [Fact]
+    public void A_name_can_hold_a_backslash()
+    {
+        if (OperatingSystem.IsWindows()) return; // there, it separates folders
+        using var repo = new TempGitRepo();
+        repo.Write("package.json", Package);
+        repo.Write("src/app/orders/order.ts", "export class Order { }");
+        repo.Write("\\main.ts", "import { Order } from './src/app/orders/order'; import './missing';");
+
+        var coupling = new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).Coupling();
+
+        Assert.Equal(new[] { ".", "src/app/orders" }, coupling.Dimensions);
+        Assert.Equal(new CouplingPair(".", "src/app/orders", 1), Assert.Single(coupling.Pairs()));
+    }
+
+    [Fact]
     public void The_folder_tree_offers_an_application_in_the_root()
     {
         using var repo = new TempGitRepo();

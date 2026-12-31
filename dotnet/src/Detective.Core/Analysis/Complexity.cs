@@ -5,6 +5,8 @@ namespace Detective.Core.Analysis;
 
 internal static class Complexity
 {
+    public static bool IsKnownFor(string fileName) => fileName.EndsWith(".cs") || fileName.EndsWith(".ts");
+
     /// <summary>The cyclomatic complexity of a source file in the language its name stands for.</summary>
     public static int Of(string fileName, string sourceCode) =>
         fileName.EndsWith(".cs") ? CSharpComplexityAnalyzer.CyclomaticComplexity(sourceCode)

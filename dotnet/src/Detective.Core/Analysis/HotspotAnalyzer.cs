@@ -101,7 +101,8 @@ public sealed class HotspotAnalyzer
     private Dictionary<string, Hotspot> AnalyzeLogs(string log, Config config, HotspotCriteria criteria, Limits limits)
     {
         var hotspots = new Dictionary<string, Hotspot>();
-        var inModule = ModuleFilter(criteria.Module, config.Scopes);
+        // Without a module, the files outside of all modules count here as well.
+        var inModule = string.IsNullOrEmpty(criteria.Module) ? _ => true : ModuleFilter(criteria.Module, config.Scopes);
         var parseOptions = new ParseOptions { Limits = limits, Filter = config.Filter };
 
         GitLogParser.Parse(log, entry =>
@@ -124,24 +125,27 @@ public sealed class HotspotAnalyzer
         return hotspots;
     }
 
-    /// <summary>Selects the files of a module; any other folder can be given as well.</summary>
+    /// <summary>
+    /// Selects the files of a module, or without one those of all modules. Any other folder can be given as well: then
+    /// all files in it count, whatever module they are in. For the folder of a module, <c>/**</c> at the end does this.
+    /// </summary>
     internal static Func<string, bool> ModuleFilter(string module, List<string> scopes)
     {
-        if (string.IsNullOrEmpty(module)) return _ => true;
-
-        var folder = PathUtils.NormalizeFolder(PathUtils.ToPosix(module));
-        var index = scopes.FindIndex(scope => PathUtils.NormalizeFolder(scope) == folder);
-        if (index < 0) return file => file.StartsWith(folder, StringComparison.Ordinal);
-
         var modules = new ModuleMap(scopes);
-        return file => modules.IndexOf(file) == index;
+        if (string.IsNullOrEmpty(module)) return file => modules.IndexOf(file) >= 0;
+
+        module = PathUtils.ToPosix(module);
+        var withModulesInside = module.EndsWith("/**", StringComparison.Ordinal);
+        var folder = PathUtils.NormalizeFolder(withModulesInside ? module[..^3] : module);
+        var index = withModulesInside ? -1 : scopes.FindIndex(scope => PathUtils.NormalizeFolder(scope) == folder);
+        return index < 0 ? file => file.StartsWith(folder, StringComparison.Ordinal) : file => modules.IndexOf(file) == index;
     }
 
     private int CalcComplexity(LogBodyEntry change, HotspotCriteria criteria)
     {
         var filePath = Path.Combine(_repoPath, change.Path.Replace('/', Path.DirectorySeparatorChar));
         // Not in the working tree (e.g. since-deleted file) -> complexity unknown.
-        if (!File.Exists(filePath)) return -1;
+        if (!File.Exists(filePath) || SourceFiles.IsLink(filePath)) return -1;
         try
         {
             var sourceCode = File.ReadAllText(filePath);

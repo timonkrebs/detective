@@ -37,6 +37,13 @@ public sealed class TempGitRepo : IDisposable
         File.WriteAllText(full, content);
     }
 
+    /// <summary>Writes some files and commits them with everything else that is new.</summary>
+    public void Change(string message, params (string File, string Content)[] files)
+    {
+        foreach (var (file, content) in files) Write(file, content);
+        Commit(message);
+    }
+
     public void Commit(string message)
     {
         Git("add", "-A");
@@ -50,6 +57,15 @@ public sealed class TempGitRepo : IDisposable
         Git(["commit", "-q", "-m", message, "--date", Iso(authored ?? date)], ("GIT_COMMITTER_DATE", Iso(date)));
 
         static string Iso(DateTimeOffset date) => date.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>A clone that lacks the older commits.</summary>
+    public TempGitRepo ShallowClone(int depth)
+    {
+        var clone = new TempGitRepo();
+        clone.Git("fetch", "-q", "--depth", $"{depth}", new Uri(Path).AbsoluteUri, "HEAD:shallow");
+        clone.Git("checkout", "-q", "shallow");
+        return clone;
     }
 
     /// <summary>Runs a git command and returns what it prints.</summary>

@@ -62,8 +62,9 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
         Assert.Empty((await Get("bugfix-hotspots", repo.Path, "&minFixes=1&module=B")).EnumerateArray());
 
         var hotspot = Assert.Single((await Get("bugfix-hotspots", repo.Path, "&minFixes=1")).EnumerateArray());
+        var commit = repo.Git("rev-parse", "HEAD").Trim();
         Assert.Equal(
-            """{"fileName":"A/One.cs","commits":2,"fixes":[{"date":"2025-01-31T12:00:00+01:00","message":"Fix \"next\""}],"percent":50}""",
+            $$"""{"fileName":"A/One.cs","commits":2,"fixes":[{"date":"2025-01-31T12:00:00+01:00","commit":"{{commit}}","message":"Fix \"next\""}],"percent":50}""",
             hotspot.GetRawText());
 
         hotspot = Assert.Single((await Get("bugfix-hotspots", repo.Path, "&minFixes=1&limitCommits=1")).EnumerateArray());

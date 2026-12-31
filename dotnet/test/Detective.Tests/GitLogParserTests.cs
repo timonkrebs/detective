@@ -11,7 +11,7 @@ public class GitLogParserTests
     public void Parses_headers_bodies_and_dates()
     {
         const string log =
-            "\"Doe,\tJane <jane@x.io>,2024-03-02T12:00:00+00:00\tfeat: a\"\n" +
+            "\"Doe,\tJane <jane@x.io>,2024-03-02T12:00:00+00:00\tfeat: a\"5fee1a\n" +
             "10\t2\tsrc/a/File.cs\0" +
             "-\t-\tsrc/b/Other.cs\0" +
             "\0" +
@@ -32,6 +32,11 @@ public class GitLogParserTests
         Assert.Equal("John", entries[1].Header.UserName);
         Assert.Equal(first.Header.Date.AddDays(-1), entries[1].Header.Date);
         Assert.Equal("say \"hello\"\tand \"bye\"", entries[1].Header.Message);
+        Assert.Equal(("5fee1a", ""), (first.Header.Hash, entries[1].Header.Hash)); // a log without it is fine, too
+
+        // What excludes commits is part of their message, but not of the hash.
+        Assert.Equal(2, Parse(log, filter: new Filter { Logs = new() { "5fee1a" } }).Count);
+        Assert.Equal("John", Assert.Single(Parse(log, filter: new Filter { Logs = new() { "feat" } })).Header.UserName);
     }
 
     [Fact]

@@ -131,7 +131,7 @@ public class CheckTests
 
         var error = Assert.Throws<InvalidDataException>(() => Check(repo, "HEAD", rule));
 
-        Assert.Equal($"The rule '{rule}' has no effect: {reason}", error.Message);
+        Assert.Equal($"The rule '{rule}' in .detective/dotnet/config.json has no effect: {reason}", error.Message);
     }
 
     [Fact]
@@ -246,6 +246,83 @@ public class CheckTests
         Assert.Equal(index, File.ReadAllBytes(Path.Combine(repo.Path, ".git/index")));
     }
 
+    /// <summary>
+    /// In a copied repository, all files have another date than the index says. Git would lock it to correct that, and as
+    /// long as it cannot do so, everything but texts seems to be different.
+    /// </summary>
+    [Fact]
+    public void The_contents_tell_what_changed_and_the_index_stays_as_it_is()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write("logo.png", "\0");
+        repo.Commit("add a logo");
+        var index = Path.Combine(repo.Path, ".git/index");
+        var before = File.ReadAllBytes(index);
+        foreach (var file in new[] { "A/One.cs", "logo.png" }) File.SetLastWriteTimeUtc(Path.Combine(repo.Path, file), DateTime.UtcNow.AddMinutes(-5));
+        var engine = new DetectiveEngine(new AnalysisOptions { Path = repo.Path, ReadOnly = true });
+
+        Assert.Equal(0, engine.Check("HEAD").ChangedFiles);
+        Assert.Equal(before, File.ReadAllBytes(index));
+
+        File.WriteAllText(index + ".lock", ""); // somebody else commits at this moment
+        Assert.Equal(0, engine.Check("HEAD").ChangedFiles);
+    }
+
+    /// <summary>The older state is only analyzed once, but what it is compared with can change at any time.</summary>
+    [Fact]
+    public void Checking_again_notices_other_rules_and_commits()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write("A/A.csproj", """<Project><ItemGroup><ProjectReference Include="..\B\B.csproj" /></ItemGroup></Project>""");
+        repo.Write("A/One.cs", "class One { Two two; }");
+        repo.Write("A/Sub/Three.cs", "class Three { One one; }");
+        repo.Commit("use the other ones");
+        var engine = new DetectiveEngine(new AnalysisOptions { Path = repo.Path, ReadOnly = true });
+        repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "A", "to": "B" }] }""");
+        Assert.Equal((0, 1), Count());
+        Assert.Equal((0, 1), Count());
+
+        repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "A", "to": "B" }, { "from": "A/Sub", "to": "!A/Sub" }] }""");
+        Assert.Equal((0, 2), Count());
+
+        repo.Write("A/New.cs", "class New { Two two; }");
+        Assert.Equal((1, 2), Count());
+        repo.Commit("use it once more");
+        Assert.Equal((0, 3), Count());
+
+        (int New, int Old) Count()
+        {
+            engine.Refresh();
+            var result = engine.Check("HEAD");
+            return (result.NewViolations.Count, result.OldViolations.Count);
+        }
+    }
+
+    [Fact]
+    public void Counts_every_file_that_is_different()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        var engine = new DetectiveEngine(new AnalysisOptions { Path = repo.Path, ReadOnly = true });
+        Assert.Equal(0, engine.Check("HEAD").ChangedFiles);
+
+        repo.Write(".gitignore", "*.log");
+        repo.Write("build.log", "ignored");
+        repo.Write("A/One.cs", "class One { int x; }");
+        repo.Write("B/Größe.cs", "class Size { }");
+        File.Delete(Path.Combine(repo.Path, "B/Two.cs"));
+        Assert.Equal((4, 1), Count("HEAD")); // the configuration does not cover the first one
+
+        repo.Commit("change");
+        Assert.Equal((0, 0), Count("HEAD"));
+        Assert.Equal((4, 1), Count("HEAD~1"));
+
+        (int Changed, int Unchecked) Count(string branch)
+        {
+            var result = engine.Check(branch);
+            return (result.ChangedFiles, result.UncheckedFiles);
+        }
+    }
+
     [Fact]
     public void Without_a_common_commit_it_says_what_to_do()
     {
@@ -253,15 +330,15 @@ public class CheckTests
         repo.Git("branch", "base");
         repo.Write("A/One.cs", "class One { int x; }");
         repo.Commit("change");
-        using var clone = new TempGitRepo();
-        clone.Git("fetch", "-q", "--depth", "1", new Uri(repo.Path).AbsoluteUri, "HEAD:shallow");
-        clone.Git("checkout", "-q", "shallow");
+        using var clone = repo.ShallowClone(1);
 
-        Assert.Equal("'other' cannot be compared: fatal: Not a valid object name other", Error(repo, "other"));
+        Assert.Equal("'other' cannot be compared: fatal: Not a valid object name other.", Error(repo, "other"));
         repo.Git("checkout", "-q", "--orphan", "other");
         repo.Commit("start again");
         Assert.Equal("'base' and the current branch have no commit in common.", Error(repo, "base"));
-        Assert.Equal("'base' cannot be compared in a shallow clone. Fetch the whole history, with actions/checkout by 'fetch-depth: 0'.", Error(clone, "base"));
+        Assert.Equal(
+            "'base' cannot be compared: fatal: Not a valid object name base. " +
+            "This clone is shallow: fetch the whole history, with actions/checkout by 'fetch-depth: 0'.", Error(clone, "base"));
 
         // Someone who fetched more than the last commit on purpose gets a result, and is told.
         Assert.True(Check(clone, "HEAD").IsHistoryIncomplete);

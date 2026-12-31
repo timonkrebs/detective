@@ -20,6 +20,9 @@ internal sealed record FileChange(int Added, int Removed, string Path, string? O
     /// null where there is no file: before it was added, after it was deleted, and for symbolic links.
     /// </summary>
     public (string? Before, string? After) Blobs { get; init; }
+
+    /// <summary>What happened to the file, for example <c>A</c> when it was added. Only in a log with <c>--raw</c>.</summary>
+    public char Status { get; init; }
 }
 
 /// <summary>
@@ -47,6 +50,9 @@ public static class GitLogParser
                 LinesAdded = file.Added,
                 LinesRemoved = file.Removed,
                 Path = currentNames.GetValueOrDefault(file.Path, file.Path),
+                PathThen = file.Path,
+                IsNew = file.Status == 'A',
+                IsDeleted = file.Status == 'D',
             });
 
             // All further commits are older and know a renamed file by its old name,
@@ -54,8 +60,8 @@ public static class GitLogParser
             for (var i = 0; i < files.Count; i++)
                 if (files[i].OldPath is { } oldPath) currentNames[oldPath] = body[i].Path;
 
-            // Only the header counts: a file name must not exclude a commit.
-            if (ContainsExcluded(headerLine, logExcludes)) continue;
+            // Only the header counts: neither a file name nor the hash must exclude a commit.
+            if (ContainsExcluded(headerLine[..EndOfMessage(headerLine)], logExcludes)) continue;
             var header = ParseHeader(headerLine);
             if (header.Date < since) continue;
 
@@ -74,7 +80,7 @@ public static class GitLogParser
     }
 
     /// <summary>
-    /// A commit is its quoted header, followed by a line break and the changed files if there
+    /// A commit is its quoted header and its hash, followed by a line break and the changed files if there
     /// are any (a merge has none). NUL ends every file and separates the commits. With <c>--raw</c>,
     /// all files come twice: at first with their contents, then with the numbers of lines.
     /// </summary>
@@ -82,7 +88,7 @@ public static class GitLogParser
     {
         string? header = null;
         var files = new List<FileChange>();
-        var blobs = new Dictionary<string, (string?, string?)>();
+        var details = new Dictionary<string, (char, (string?, string?))>();
         using var fields = Fields(log).GetEnumerator();
         while (fields.MoveNext())
         {
@@ -93,18 +99,19 @@ public static class GitLogParser
                 var lines = field.Split('\n', 2);
                 header = lines[0];
                 files = new List<FileChange>();
-                blobs.Clear();
+                details.Clear();
                 field = lines.Length > 1 ? lines[1] : string.Empty;
             }
             if (field.StartsWith(':'))
             {
-                var (file, contents) = ReadBlobs(field, fields);
-                blobs[file] = contents;
+                var (file, status, blobs) = ReadDetails(field, fields);
+                details[file] = (status, blobs);
             }
             else if (field.Length > 0)
             {
                 var file = ReadFile(field, fields);
-                files.Add(blobs.TryGetValue(file.Path, out var contents) ? file with { Blobs = contents } : file);
+                var (status, blobs) = details.GetValueOrDefault(file.Path);
+                files.Add(file with { Status = status, Blobs = blobs });
             }
         }
         if (header != null) yield return (header, files);
@@ -127,12 +134,13 @@ public static class GitLogParser
     /// <summary>
     /// <c>:100644 100644 1f2e… 9a8b… M</c> and the name of the file; after <c>R</c>, its old name comes first.
     /// </summary>
-    private static (string File, (string? Before, string? After) Blobs) ReadBlobs(string field, IEnumerator<string> next)
+    private static (string File, char Status, (string? Before, string? After) Blobs) ReadDetails(string field, IEnumerator<string> next)
     {
         var parts = field[1..].Split(' ');
         next.MoveNext();
-        if (parts[4][0] is 'R' or 'C') next.MoveNext();
-        return (next.Current, (Blob(parts[0], parts[2]), Blob(parts[1], parts[3])));
+        var status = parts[4][0];
+        if (status is 'R' or 'C') next.MoveNext();
+        return (next.Current, status, (Blob(parts[0], parts[2]), Blob(parts[1], parts[3])));
 
         static string? Blob(string mode, string id) => mode.StartsWith("100") ? id : null; // the others are links and submodules
     }
@@ -162,9 +170,16 @@ public static class GitLogParser
         var userParts = fullUserName.Split('<');
         var userName = CleanUserName(userParts[0]);
         var email = userParts.Length > 1 ? CleanEmail(userParts[1]) : string.Empty;
-        var message = line[(end + 1)..^1]; // the quote at the end belongs to the format of the log
-        return new LogHeader { UserName = userName, Email = email, Date = date, Message = message };
+        var endOfMessage = EndOfMessage(line);
+        return new LogHeader
+        {
+            UserName = userName, Email = email, Date = date,
+            Message = line[(end + 1)..endOfMessage], Hash = line[(endOfMessage + 1)..],
+        };
     }
+
+    /// <summary>The position of the closing quote: there can be others in the message, but not in the hash behind it.</summary>
+    private static int EndOfMessage(string line) => line.LastIndexOf('"');
 
     internal static DateTimeOffset ToDate(string iso)
     {

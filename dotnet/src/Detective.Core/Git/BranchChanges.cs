@@ -9,20 +9,19 @@ namespace Detective.Core.Git;
 internal sealed class BranchChanges
 {
     private readonly string _repoPath;
+    private readonly bool _isShallow;
 
     /// <param name="target">A branch, or any other name git has for a commit.</param>
     public BranchChanges(string repoPath, string target)
     {
         _repoPath = repoPath;
-        IsShallow = Git("rev-parse", "--is-shallow-repository").Trim() == "true";
+        _isShallow = GitLogProvider.IsShallow(repoPath);
         Base = FindBase(target);
-        foreach (var file in GitLogParser.ParseDiff(Git("diff", "-z", "--find-renames", "--numstat", Base)))
+        foreach (var file in GitLogParser.ParseDiff(Diff()))
             Files[file.OldPath ?? file.Path] = file.Path;
         FollowFolders();
+        NewFiles = Git("ls-files", "-z", "--others", "--exclude-standard").Split('\0', StringSplitOptions.RemoveEmptyEntries);
     }
-
-    /// <summary>True when the clone does not hold the whole history.</summary>
-    public bool IsShallow { get; }
 
     /// <summary>The last commit that both branches have in common.</summary>
     public string Base { get; }
@@ -30,10 +29,8 @@ internal sealed class BranchChanges
     /// <summary>The changed files: the name each one had at the <see cref="Base"/>, and the current one.</summary>
     public Dictionary<string, string> Files { get; } = new();
 
-    /// <summary>All files of the repository: without ignored ones and submodules, but with new files.</summary>
-    public HashSet<string> AllFiles() =>
-        Git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
-            .Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+    /// <summary>Those that Git does not track yet.</summary>
+    public string[] NewFiles { get; }
 
     /// <summary>Writes all files as they were at the <see cref="Base"/> into a new folder.</summary>
     public void ExportBase(string folder)
@@ -73,14 +70,34 @@ internal sealed class BranchChanges
         return (from, to);
     }
 
+    /// <summary>
+    /// When the date of a file does not tell whether it changed, as in a copied repository, Git compares the contents.
+    /// It notes the answer in its index and locks that for a moment, in which nobody could commit. Hence the copy.
+    /// Without a place for one, Git can still do that, or it leaves it out if nobody can write there either.
+    /// </summary>
+    private string Diff()
+    {
+        string[] diff = ["diff", "-z", "--find-renames", "--numstat", Base];
+        var index = Path.Combine(_repoPath, Git("rev-parse", "--git-path", "index").TrimEnd('\n'));
+        try
+        {
+            using var temp = new TempFolder();
+            if (File.Exists(index)) File.Copy(index, temp.PathOf("index"));
+            return ProcessRunner.Git(_repoPath, diff, ("GIT_INDEX_FILE", temp.PathOf("index")));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return Git(diff);
+        }
+    }
+
     private string FindBase(string target)
     {
-        var (code, commit, error) = ProcessRunner.Run("git", new[] { "merge-base", "--", target, "HEAD" }, _repoPath);
+        var (code, commit, error) = ProcessRunner.Run(new[] { "merge-base", "--", target, "HEAD" }, _repoPath);
         if (code == 0) return commit.Trim();
         throw new InvalidOperationException(
-            IsShallow ? $"'{target}' cannot be compared in a shallow clone. Fetch the whole history, with actions/checkout by 'fetch-depth: 0'."
-            : error.Length > 0 ? $"'{target}' cannot be compared: {error.Trim()}"
-            : $"'{target}' and the current branch have no commit in common.");
+            (error.Length > 0 ? $"'{target}' cannot be compared: {error.Trim()}." : $"'{target}' and the current branch have no commit in common.")
+            + (_isShallow ? " This clone is shallow: fetch the whole history, with actions/checkout by 'fetch-depth: 0'." : ""));
     }
 
     private string Git(params string[] args) => ProcessRunner.Git(_repoPath, args);
