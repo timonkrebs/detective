@@ -49,7 +49,7 @@ public sealed class TrendAnalyzer
         // The log filters do not apply: the values would change for no apparent reason.
         var log = _git.GetMainLine(commits[0].Hash, "--raw", "--no-abbrev", $"--max-count={count}");
         var merges = new Merges(
-            _git.GetCommits(commits[0].Hash, after: startCommit), commits.Take(count).Select(commit => commit.Hash).ToList(), _git.IsCutOff);
+            _git.GetCommits(commits[0].Hash, after: startCommit), commits.Take(count).Select(commit => commit.Hash).ToList(), _git);
 
         var filter = new GlobMatcher(config.Filter.Files);
         var files = _git.GetFiles(commits[0].Hash).Where(file => filter.IsMatch(file.Key) && inScope(file.Key)).ToList();

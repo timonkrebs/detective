@@ -125,7 +125,7 @@ public class CliTests
     public void The_trend_names_the_change_that_contributed_most()
     {
         using var repo = TempGitRepo.WithTwoProjects();
-        repo.Write("A/One.cs", "class One { int Of(bool b) => b ? 1 : 0; }");
+        repo.Write("A/One.cs", "class One { int Of(bool b, bool c) => b && c ? 1 : 0; }");
         repo.Commit("Add a rule");
         repo.Write("A/One.cs", "class One\n{\n    int Of(bool b, bool c, bool d) => b && c && d ? 1 : 0;\n}");
         repo.Write("A/New.cs", "class New { int Of(bool b) => b ? 1 : 0; }");
@@ -141,7 +141,7 @@ public class CliTests
         Assert.Contains($"== Trend analysis (4 commits on the main line since {today})", output);
         Assert.Contains($"""
                  +3        1 -> 4        1 -> 4           3  A/One.cs
-                                                             +2 on {today}: Add more rules
+                                                             +2 on {today}: Add a rule
                  +1  new   2 -> 3        1 -> 1           2  B/New.cs
                                                              +1 on {today}: Change rules
 

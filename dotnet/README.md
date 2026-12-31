@@ -74,15 +74,17 @@ more than 30 analyzed files, nor those whose subject says no more than `Fix test
 are considered.
 
 The **trend analysis** compares the complexity of each file in the latest commit with what it
-was before the last 100 commits (adjustable, 0 stands for the whole history). It follows the
-main line of the current branch, where a merged pull request is a single change: its title
-tells the reason, and the web app and `--json` name the authors of its commits, not whoever
-merged it. A file keeps its history when it is renamed, and files that no longer exist are
-left out. A new file starts with its first version: it did not become more complex by being
-added. Since a complex file can arrive in one piece, the CLI and the WPF app mark new files
-or list them on their own. Both only consider files in a module, like the two analyses above.
-The log filters of the configuration do not apply here, because the values would change for
-no apparent reason. In a shallow clone, the analysis begins where the clone does and says so.
+was before the last 100 commits (adjustable, 0 stands for the whole history; the page of the
+web app offers up to 10,000 commits instead). It follows the main line of the current branch,
+where a merged pull request is a single change: its title tells the reason, and the web app
+and `--json` name the authors of its commits, not whoever merged it. A file keeps its history
+when it is renamed, and files that no longer exist are left out. A new file starts with its
+first version: it did not become more complex by being added. Since a complex file can arrive
+in one piece, the CLI and the WPF app mark new files or list them on their own. Both only
+consider files in a module, like the two analyses above. The log filters of the configuration
+do not apply here, because the values would change for no apparent reason. In a shallow clone,
+the analysis begins where the clone does and says so. Who contributed to the first merges is
+partly a guess there.
 
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that

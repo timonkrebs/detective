@@ -92,11 +92,19 @@ public sealed class GitLogProvider
     /// </summary>
     public bool IsCutOff(string commit) => Git("cat-file", "commit", commit).Split("\n\n", 2)[0].Contains("\nparent ");
 
-    /// <summary>All commits after another one, also those of merged branches, for <see cref="Merges"/>.</summary>
+    /// <summary>
+    /// All commits after another one, also those of merged branches, for <see cref="Merges"/>. Those without known
+    /// predecessors come without their files: in a shallow clone, there can be many, and each has all files.
+    /// </summary>
     /// <param name="after">Null for the whole history.</param>
     public string GetCommits(string commit, string? after) =>
-        Git(["log", "--no-show-signature", "--encoding=UTF-8", "--date-order", "--root", "-z", "--no-renames", "--name-only",
+        Git(["-c", "log.showRoot=false", "log", "--no-show-signature", "--encoding=UTF-8", "--date-order", "-z", "--no-renames", "--name-only",
             "--pretty=format:" + Merges.LogFormat, commit, .. after == null ? Array.Empty<string>() : ["^" + after]]);
+
+    /// <summary>The files that a commit has in another version than another one, or that only the first one has.</summary>
+    public string[] GetDifferentFiles(string commit, string other) =>
+        Git("diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=a", commit, other)
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>The files of a commit and what Git calls their contents, without links and submodules.</summary>
     public Dictionary<string, string> GetFiles(string commit) =>

@@ -210,11 +210,14 @@ public class TrendAnalysisTests
     [InlineData("Merge pull request 'Title' (#1) from ann/feature into main", "Reviewed-on: https://example.com/1", "Title")] // Gitea
     [InlineData("Merged PR 1: Title", "About it", "Merged PR 1: Title")] // Azure DevOps
     [InlineData("Title (#1)", "About it", "Title (#1)")] // one of the choices on GitHub
+    [InlineData("Merge two classes (#1)", "About it", "Merge two classes (#1)")]
     [InlineData("Merge pull request #1 from ann/feature", "#2 Title", "#2 Title")] // begins with an issue
+    [InlineData("Merge pull request #1 from ann/feature", "#nullable enable", "#nullable enable")]
     [InlineData("Merge pull request #1 from ann/feature", "* Use A instead of B", "* Use A instead of B")]
     [InlineData("Merge branch 'feature'", "", "4; 3; 2 and 1 more")]
     [InlineData("Merge branch 'feature'", "# Conflicts:\n#\tA.cs", "4; 3; 2 and 1 more")]
     [InlineData("Merge branch 'feature'", "Conflicts:\n\tA.cs", "4; 3; 2 and 1 more")] // old versions of Git
+    [InlineData("Merge branch 'feature'", "## Changes\n\nAbout them", "4; 3; 2 and 1 more")]
     [InlineData("Merge branch 'feature'", "Signed-off-by: Ann <ann@example.com>", "4; 3; 2 and 1 more")]
     [InlineData("Merge branch 'feature'", "Co-Authored-By: Ann <ann@example.com>", "4; 3; 2 and 1 more")]
     [InlineData("Merge branch 'feature'", "Reviewed-on: https://example.com/1", "4; 3; 2 and 1 more")]
@@ -292,6 +295,7 @@ public class TrendAnalysisTests
     {
         using var repo = new TempGitRepo();
         repo.Write("A.cs", Code(2));
+        repo.Write("D.cs", Code(2));
         repo.Commit("init");
         repo.Git("checkout", "-q", "-b", "feature");
         foreach (var (author, file) in new[] { ("Ann", "A.cs"), ("Bob", "B.cs"), ("Cem", "C.cs") })
@@ -302,13 +306,20 @@ public class TrendAnalysisTests
         }
         repo.Git("checkout", "-q", "-");
         repo.Git("config", "user.name", "Maintainer");
-        repo.Git("merge", "-q", "--no-ff", "-m", "Merge branch 'feature'", "feature");
+        repo.Git("mv", "A.cs", "A2.cs");
+        repo.Write("E.cs", Code(2));
+        repo.Commit("change what the branch does not know");
+        repo.Git("merge", "-q", "--no-ff", "--no-commit", "feature");
+        repo.Write("D.cs", Code(3)); // the branch did not change these two
+        repo.Write("E.cs", Code(3));
+        repo.Commit("Merge branch 'feature'");
         using var clone = new TempGitRepo();
         clone.Git("fetch", "-q", "--depth", "3", new Uri(repo.Path).AbsoluteUri, "HEAD");
         clone.Git("reset", "-q", "--hard", "FETCH_HEAD");
 
-        Assert.Equal(new[] { ("Ann", "change A.cs"), ("Bob", "change B.cs"), ("Cem", "change C.cs") }, LatestChanges(repo));
-        Assert.Equal(new[] { ("Bob", "Merge branch 'feature'"), ("Bob", "Merge branch 'feature'"), ("Cem", "change C.cs") }, LatestChanges(clone));
+        var byMerge = new[] { ("Maintainer", "Merge branch 'feature'"), ("Maintainer", "Merge branch 'feature'") };
+        Assert.Equal([("Ann", "change A.cs"), ("Bob", "change B.cs"), ("Cem", "change C.cs"), .. byMerge], LatestChanges(repo));
+        Assert.Equal([("Bob", "Merge branch 'feature'"), ("Bob", "Merge branch 'feature'"), ("Cem", "change C.cs"), .. byMerge], LatestChanges(clone));
     }
 
     /// <summary>Its first commit adds all files, too, but this time they are really new.</summary>
@@ -668,11 +679,11 @@ public class TrendAnalysisTests
         Assert.StartsWith("git log failed: ", Assert.Throws<InvalidOperationException>(() => Trends(empty)).Message);
 
         using var damaged = TempGitRepo.WithTwoProjects();
-        damaged.Write("A/One.cs", Code(9_999));
+        damaged.Write("B/Two.cs", Code(9_999));
         damaged.Commit("grow");
-        damaged.Write("B/Two.cs", Code(2));
+        damaged.Write("A/One.cs", Code(2));
         damaged.Commit("change");
-        var blob = damaged.Git("rev-parse", "HEAD:A/One.cs").Trim();
+        var blob = damaged.Git("rev-parse", "HEAD:B/Two.cs").Trim();
         var file = Path.Combine(damaged.Path, ".git", "objects", blob[..2], blob[2..]);
         var content = File.ReadAllBytes(file);
         File.SetAttributes(file, FileAttributes.Normal);
