@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using Xunit;
 
@@ -50,7 +51,7 @@ public class CliTests
 
         using var all = Json("--path", repo.Path, "--json");
         Assert.Equal(
-            new[] { "Coupling", "ChangeCoupling", "HiddenCoupling", "TeamAlignment", "Hotspots", "BugfixHotspots", "Code" },
+            new[] { "Coupling", "ChangeCoupling", "HiddenCoupling", "TeamAlignment", "Hotspots", "BugfixHotspots", "TrendAnalysis", "Code" },
             all.RootElement.EnumerateObject().Select(result => result.Name));
 
         using var one = Json(repo.Path, "--json", "-a", "Hotspots", "-m", "B");
@@ -118,6 +119,47 @@ public class CliTests
         (_, output, _) = Run(repo.Path, "-a", "bugfix-hotspots");
         Assert.DoesNotContain("One.cs", output);
         Assert.Contains("(none)", output);
+    }
+
+    [Fact]
+    public void The_trend_names_the_change_that_contributed_most()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write("A/One.cs", "class One { int Of(bool b, bool c) => b && c ? 1 : 0; }");
+        repo.Commit("Add a rule");
+        repo.Write("A/One.cs", "class One\n{\n    int Of(bool b, bool c, bool d) => b && c && d ? 1 : 0;\n}");
+        repo.Write("A/New.cs", "class New { int Of(bool b) => b ? 1 : 0; }");
+        repo.Write("A/Simplified.cs", "class Simplified { int Of(bool b) => b ? 1 : !b ? 2 : b ? 3 : 0; }");
+        repo.Write("B/New.cs", "class New { int Of(bool b) => b ? 1 : 0; }");
+        repo.Commit("Add more rules");
+        repo.Write("A/Simplified.cs", "class Simplified { int Of(bool b) => b ? 1 : !b ? 2 : 0; }");
+        repo.Write("B/New.cs", "class New { int Of(bool b) => !b ? 1 : b ? 2 : 0; }");
+        repo.Commit("Change rules");
+        var today = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        var (_, output, _) = RunIn(new() { ["LC_ALL"] = "th_TH.UTF-8" }, repo.Path, "-a", "trend-analysis"); // counts the years from another one on
+        Assert.Contains($"== Trend analysis (4 commits on the main line since {today})", output);
+        Assert.Contains($"""
+                 +3        1 -> 4        1 -> 4           3  A/One.cs
+                                                             +2 on {today}: Add a rule
+                 +1  new   2 -> 3        1 -> 1           2  B/New.cs
+                                                             +1 on {today}: Change rules
+
+                     new  complexity  lines  other new file
+              {today}           3      1  A/Simplified.cs
+              {today}           2      1  A/New.cs
+
+            """.ReplaceLineEndings(), output);
+        Assert.DoesNotContain("Two.cs", output);
+
+        (_, output, _) = Run(repo.Path, "-a", "trend-analysis", "--limit-commits", "1", "--module", "A");
+        Assert.Contains("== Trend analysis (1 commit on the main line since ", output);
+        Assert.Contains("(no file became more complex)", output);
+        Assert.DoesNotContain(".cs", output); // neither the one of the other module nor the one that became simpler
+
+        for (var i = 0; i < 97; i++) repo.Git("commit", "-q", "--allow-empty", "-m", "empty");
+        Assert.Contains("(100 commits ", Run(repo.Path, "-a", "trend-analysis").Output);
+        Assert.Contains("(101 commits ", Run(repo.Path, "-a", "trend-analysis", "--limit-commits", "0").Output);
     }
 
     [Fact]

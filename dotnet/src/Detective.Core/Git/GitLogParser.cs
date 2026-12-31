@@ -13,7 +13,14 @@ public sealed class ParseOptions
 }
 
 /// <summary>A changed file, with its former name if it was renamed.</summary>
-internal sealed record FileChange(int Added, int Removed, string Path, string? OldPath);
+internal sealed record FileChange(int Added, int Removed, string Path, string? OldPath)
+{
+    /// <summary>
+    /// What Git calls the content of the file before and after the change. Only in a log with <c>--raw</c>, and
+    /// null where there is no file: before it was added, after it was deleted, and for symbolic links.
+    /// </summary>
+    public (string? Before, string? After) Blobs { get; init; }
+}
 
 /// <summary>
 /// Reads the log of <see cref="GitLogProvider"/> commit by commit, newest first. Applies
@@ -27,9 +34,7 @@ public static class GitLogParser
         var fileFilter = new GlobMatcher(
             options.Filter?.Files is { Count: > 0 } f ? f : new List<string> { "**/*.cs" });
         var logExcludes = options.Filter?.Logs ?? new List<string>();
-        var dateLimit = options.Limits.LimitMonths is int months and > 0
-            ? DateTimeOffset.Now.AddMonths(-Math.Min(months, 12_000)) // there are no dates before the year 1
-            : DateTimeOffset.UnixEpoch;
+        var since = options.Limits.Since;
 
         var commits = ReadCommits(log);
         if (options.Limits.LimitCommits is int limit and > 0) commits = commits.Take(limit);
@@ -52,7 +57,7 @@ public static class GitLogParser
             // Only the header counts: a file name must not exclude a commit.
             if (ContainsExcluded(headerLine, logExcludes)) continue;
             var header = ParseHeader(headerLine);
-            if (header.Date < dateLimit) continue;
+            if (header.Date < since) continue;
 
             body.RemoveAll(entry => !fileFilter.IsMatch(entry.Path));
             callback(new LogEntry { Header = header, Body = body });
@@ -70,12 +75,14 @@ public static class GitLogParser
 
     /// <summary>
     /// A commit is its quoted header, followed by a line break and the changed files if there
-    /// are any (a merge has none). NUL ends every file and separates the commits.
+    /// are any (a merge has none). NUL ends every file and separates the commits. With <c>--raw</c>,
+    /// all files come twice: at first with their contents, then with the numbers of lines.
     /// </summary>
-    private static IEnumerable<(string Header, List<FileChange> Files)> ReadCommits(string log)
+    internal static IEnumerable<(string Header, List<FileChange> Files)> ReadCommits(string log)
     {
         string? header = null;
         var files = new List<FileChange>();
+        var blobs = new Dictionary<string, (string?, string?)>();
         using var fields = Fields(log).GetEnumerator();
         while (fields.MoveNext())
         {
@@ -86,9 +93,19 @@ public static class GitLogParser
                 var lines = field.Split('\n', 2);
                 header = lines[0];
                 files = new List<FileChange>();
+                blobs.Clear();
                 field = lines.Length > 1 ? lines[1] : string.Empty;
             }
-            if (field.Length > 0) files.Add(ReadFile(field, fields));
+            if (field.StartsWith(':'))
+            {
+                var (file, contents) = ReadBlobs(field, fields);
+                blobs[file] = contents;
+            }
+            else if (field.Length > 0)
+            {
+                var file = ReadFile(field, fields);
+                files.Add(blobs.TryGetValue(file.Path, out var contents) ? file with { Blobs = contents } : file);
+            }
         }
         if (header != null) yield return (header, files);
     }
@@ -107,6 +124,19 @@ public static class GitLogParser
         return new FileChange(added, removed, next.Current, oldPath);
     }
 
+    /// <summary>
+    /// <c>:100644 100644 1f2e… 9a8b… M</c> and the name of the file; after <c>R</c>, its old name comes first.
+    /// </summary>
+    private static (string File, (string? Before, string? After) Blobs) ReadBlobs(string field, IEnumerator<string> next)
+    {
+        var parts = field[1..].Split(' ');
+        next.MoveNext();
+        if (parts[4][0] is 'R' or 'C') next.MoveNext();
+        return (next.Current, (Blob(parts[0], parts[2]), Blob(parts[1], parts[3])));
+
+        static string? Blob(string mode, string id) => mode.StartsWith("100") ? id : null; // the others are links and submodules
+    }
+
     private static IEnumerable<string> Fields(string log)
     {
         for (int start = 0, end; start < log.Length; start = end + 1)
@@ -120,7 +150,7 @@ public static class GitLogParser
     private static bool ContainsExcluded(string line, List<string> excludes) =>
         excludes.Any(e => !string.IsNullOrEmpty(e) && line.Contains(e));
 
-    private static LogHeader ParseHeader(string line)
+    internal static LogHeader ParseHeader(string line)
     {
         // The message follows after the address. A name can hold a tab as well, but no '>': Git removes it.
         var end = line.IndexOf('\t', line.IndexOf(">,", StringComparison.Ordinal));
@@ -136,7 +166,7 @@ public static class GitLogParser
         return new LogHeader { UserName = userName, Email = email, Date = date, Message = message };
     }
 
-    private static DateTimeOffset ToDate(string iso)
+    internal static DateTimeOffset ToDate(string iso)
     {
         iso = iso.Trim();
         if (iso.EndsWith('"')) iso = iso[..^1];

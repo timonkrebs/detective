@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Detective.Core.Model;
 
 /// <summary>Complexity metric used when scoring hotspots.</summary>
@@ -74,6 +76,54 @@ public sealed record Bugfix(DateTimeOffset Date, string Message);
 public sealed record BugfixHotspot(string FileName, int Commits, List<Bugfix> Fixes)
 {
     public int Percent => (int)Math.Round(100.0 * Fixes.Count / Commits);
+}
+
+// ---- Trends (complexity and size over time) --------------------------------
+
+/// <summary>How complex and how long a file was at some time.</summary>
+public sealed record FileState(int Complexity, int Lines);
+
+/// <summary>A commit that changed a file, and what the file was like afterwards.</summary>
+/// <param name="Number">Which one of the considered commits it is; the first one is 1.</param>
+/// <param name="Date">When the commit came to the main line.</param>
+/// <param name="Author">In a merge, the authors of the merged commits that changed the file.</param>
+/// <param name="Message">The subject of the commit. In a merge, the title of the pull request or the merged commits.</param>
+/// <param name="Rise">By how much this commit alone made the file more complex.</param>
+public sealed record FileVersion(
+    int Number, string Commit, DateTimeOffset Date, string Author, string Message, int LinesAdded, int LinesRemoved, FileState State, int Rise);
+
+/// <summary>How a file developed.</summary>
+/// <param name="Added">
+/// When one of the commits added the file; null if it was there before. That the history begins does not make a file new.
+/// </param>
+/// <param name="Start">Before the first of the changes. A new file starts with its first version: it did not grow by being added.</param>
+/// <param name="Now">In the latest commit.</param>
+/// <param name="Changes">In the order they were made.</param>
+public sealed record FileTrend(string FileName, DateTimeOffset? Added, FileState Start, FileState Now, List<FileVersion> Changes)
+{
+    /// <summary>By how much the complexity rose; negative if the file became simpler.</summary>
+    public int Rise => Now.Complexity - Start.Complexity;
+}
+
+public sealed class TrendResult
+{
+    /// <summary>How many commits of the main line were considered.</summary>
+    public int Commits { get; set; }
+    /// <summary>The last commit before them; null if there is none.</summary>
+    public string? StartCommit { get; set; }
+    /// <summary>The time of <see cref="StartCommit"/> or, without it, of the first commit.</summary>
+    public DateTimeOffset Start { get; set; }
+    /// <summary>True when there should be more commits, but a shallow clone does not know them.</summary>
+    public bool IsHistoryIncomplete { get; set; }
+    public List<FileTrend> Files { get; set; } = new();
+
+    /// <summary>Such as "100 commits on the main line since 2024-04-30".</summary>
+    public string DescribePeriod() =>
+        $"{Commits} {(Commits == 1 ? "commit" : "commits")} on the main line since {ToDay(Start)}" +
+        (IsHistoryIncomplete ? "; this shallow clone has no older ones" : "");
+
+    /// <summary>Such as "2024-04-30", also if the language of the system comes with another calendar.</summary>
+    public static string ToDay(DateTimeOffset date) => date.LocalDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
 
 // ---- Check of a change, such as a pull request -----------------------------

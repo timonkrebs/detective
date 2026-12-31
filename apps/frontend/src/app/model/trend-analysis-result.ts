@@ -12,6 +12,8 @@ export interface CommitMetric {
 export interface TrendPoint {
   commit: string;
   date: string;
+  /** Which commit of the main line it is; the TypeScript backend does not tell. */
+  number?: number;
   complexity?: number;
   lines?: number;
 }
@@ -23,6 +25,8 @@ export interface FileTrend {
   averageSize: number;
   totalChanges: number;
   commits: CommitMetric[];
+  /** Whether one of the commits added the file; the TypeScript backend does not tell. */
+  isNew?: boolean;
   complexityTrend: TrendPoint[];
   sizeTrend: TrendPoint[];
 }

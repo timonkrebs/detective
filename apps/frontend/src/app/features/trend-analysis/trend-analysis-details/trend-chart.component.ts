@@ -228,8 +228,8 @@ export class TrendChartComponent {
         lineWidth: 2,
       },
       'folder-complexity': {
-        label: 'Avg Complexity',
-        yAxisName: 'Avg Complexity',
+        label: 'Total Complexity',
+        yAxisName: 'Total Complexity',
         color: '#4caf50',
         colorLight: 'rgba(76, 175, 80, 0.3)',
         colorFade: 'rgba(76, 175, 80, 0.1)',

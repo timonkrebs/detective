@@ -1,9 +1,10 @@
-import { Component, input, output } from '@angular/core';
+import { Component, computed, input, output } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 
 import { FileTrend } from '../../../model/trend-analysis-result';
 import { FileIconPipe } from '../../../ui/file-icon.pipe';
 import { FileNamePipe } from '../../../ui/file-name.pipe';
+import { getLatestState } from '../utils';
 
 @Component({
   selector: 'app-folder-file-item',
@@ -15,7 +16,7 @@ import { FileNamePipe } from '../../../ui/file-name.pipe';
       <span class="file-name">{{ file().filePath | fileName }}</span>
       <div class="file-metrics">
         <span class="change-freq">{{ file().changeFrequency }}×</span>
-        <span class="complexity">C: {{ file().averageComplexity }}</span>
+        <span class="complexity">C: {{ complexity() }}</span>
       </div>
     </div>
   `,
@@ -72,6 +73,7 @@ import { FileNamePipe } from '../../../ui/file-name.pipe';
 })
 export class FolderFileItemComponent {
   file = input.required<FileTrend>();
+  complexity = computed(() => getLatestState(this.file()).complexity);
 
   fileClick = output<string>();
 }

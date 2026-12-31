@@ -240,8 +240,20 @@ function updateFilesWithTrendData(
     const trendData = fileTrends.find(
       (trend) => trend.filePath === file.filePath
     );
-    return trendData || file; // Use trend data if available, otherwise keep original
+    return trendData ? sortByDate(trendData) : file; // Use trend data if available, otherwise keep original
   });
+}
+
+/** Only the final result of the TypeScript backend begins with the oldest commit. */
+function sortByDate(file: FileTrend): FileTrend {
+  const byDate = (a: { date: string }, b: { date: string }) =>
+    a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+  return {
+    ...file,
+    commits: [...file.commits].sort(byDate),
+    complexityTrend: [...file.complexityTrend].sort(byDate),
+    sizeTrend: [...file.sizeTrend].sort(byDate),
+  };
 }
 
 function updateSummaryData(

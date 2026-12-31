@@ -153,7 +153,7 @@ public class GitLogParserTests
     }
 
     [Theory]
-    [InlineData("i18n.logOutputEncoding", "ISO-8859-1")]
+    [InlineData("i18n.logOutputEncoding", "UTF-16")]
     [InlineData("log.showRoot", "false")]
     [InlineData("log.diffMerges", "off")]
     [InlineData("log.showSignature", "true")]
@@ -169,13 +169,19 @@ public class GitLogParserTests
         repo.Write("signed", repo.Git("cat-file", "commit", "HEAD").Replace("\n\n", "\ngpgsig x\n\n"));
         repo.Git("update-ref", "HEAD", repo.Git("hash-object", "-t", "commit", "-w", "signed").Trim());
         var git = new GitLogProvider(repo.Path);
-        var (log, mainLine) = (git.GetLog(), git.GetMainLine("HEAD"));
+        var logs = Logs();
+        Assert.Contains("Fix für die Größe", logs[0]);
 
         repo.Git("config", name, value);
 
-        Assert.Contains("Fix für die Größe", log);
-        Assert.Equal(log, git.GetLog(forceRefresh: true));
-        Assert.Equal(mainLine, git.GetMainLine("HEAD"));
+        Assert.Equal(logs, Logs());
+
+        // What the trend analysis asks for comes last.
+        string[] Logs() =>
+        [
+            git.GetLog(forceRefresh: true), git.GetMainLine("HEAD"), git.GetMainLine("HEAD", "--raw", "--no-abbrev"),
+            git.GetCommits("HEAD", after: null), string.Join("\n", git.GetMainLineCommits()), string.Join("\n", git.GetFiles("HEAD")),
+        ];
     }
 
     [Fact]

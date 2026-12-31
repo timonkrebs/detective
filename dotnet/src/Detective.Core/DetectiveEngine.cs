@@ -16,6 +16,7 @@ public sealed class DetectiveEngine
 {
     private readonly AnalysisOptions _options;
     private readonly GitLogProvider _git;
+    private readonly TrendAnalyzer _trends;
     private readonly object _depsLock = new();
     private (string Files, Dictionary<string, List<string>> Map)? _deps;
 
@@ -25,6 +26,7 @@ public sealed class DetectiveEngine
         RepoPath = GitLogProvider.FindRoot(options.ResolvedPath)
                    ?? throw new InvalidOperationException($"'{options.ResolvedPath}' is not a git repository.");
         _git = new GitLogProvider(RepoPath);
+        _trends = new TrendAnalyzer(RepoPath, _git, options.DemoMode);
     }
 
     /// <summary>Root of the analyzed repository; the configured path may be any folder in it.</summary>
@@ -87,6 +89,20 @@ public sealed class DetectiveEngine
     public List<BugfixHotspot> BugfixHotspots(
         int minFixes = BugfixHotspotAnalyzer.DefaultMinFixes, string module = "", Limits? limits = null) =>
         BugfixHotspotAnalyzer.Calc(GetLog(), Config, minFixes, module, limits ?? Limits.None, Exists);
+
+    /// <summary>How the changed files developed; those whose complexity rose the most come first.</summary>
+    public TrendResult Trends(string module = "", Limits? limits = null)
+    {
+        var config = Config;
+        var modules = new ModuleMap(config.Scopes);
+        var inModule = HotspotAnalyzer.ModuleFilter(module, config.Scopes);
+        return _trends.Calc(config, limits ?? Limits.None, file => modules.IndexOf(file) >= 0 && inModule(file));
+    }
+
+    /// <summary>The same for all files, also for those that did not change or are in no module.</summary>
+    /// <param name="progress">Is told from any thread how many versions of files were measured, and how many there are.</param>
+    public TrendResult TrendsOfAllFiles(Limits? limits = null, Action<int, int>? progress = null, CancellationToken cancel = default) =>
+        _trends.Calc(Config, limits ?? Limits.None, _ => true, withUnchanged: true, progress, cancel);
 
     /// <summary>
     /// Compares the working tree with the commit where it split off from a branch: which files may

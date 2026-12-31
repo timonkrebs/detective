@@ -22,7 +22,7 @@ export interface CommitData {
     <div class="commits-section">
       <h4>Recent Commits</h4>
       <div class="commits-table">
-        <mat-table [dataSource]="displayCommits()" class="commits-table">
+        <mat-table [dataSource]="displayCommits()">
           <ng-container matColumnDef="commit">
             <mat-header-cell *matHeaderCellDef>Commit</mat-header-cell>
             <mat-cell *matCellDef="let commit">{{
@@ -44,7 +44,7 @@ export interface CommitData {
 
           <ng-container matColumnDef="message">
             <mat-header-cell *matHeaderCellDef>Message</mat-header-cell>
-            <mat-cell *matCellDef="let commit" class="message-cell">
+            <mat-cell *matCellDef="let commit">
               <span class="commit-message" [title]="commit.message">{{
                 commit.message
               }}</span>
@@ -98,15 +98,54 @@ export interface CommitData {
         border-radius: 8px;
       }
 
-      .message-cell {
-        max-width: 300px;
+      /* The sum of the columns; a narrower window gets a scroll bar */
+      mat-table {
+        min-width: 586px;
+      }
+
+      .commits-table mat-header-cell,
+      .commits-table mat-cell {
+        padding: 0 8px;
+      }
+
+      .mat-column-commit {
+        flex: 0 0 80px;
+      }
+
+      .mat-column-date,
+      .mat-column-changes {
+        flex: 0 0 90px;
+      }
+
+      /* Large numbers need a second line */
+      .mat-column-changes {
+        flex-wrap: wrap;
+      }
+
+      .mat-column-complexity {
+        flex: 0 0 85px;
+      }
+
+      .mat-column-author {
+        flex: 1 0 85px;
+        overflow-wrap: anywhere;
+      }
+
+      .mat-column-message {
+        flex: 3 0 100px;
+      }
+
+      .mat-column-lines {
+        flex: 0 0 56px;
       }
 
       .commit-message {
-        display: block;
-        white-space: nowrap;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
         overflow: hidden;
-        text-overflow: ellipsis;
+        font-size: 12px;
+        line-height: 16px;
       }
 
       .added {
@@ -137,7 +176,7 @@ export class RecentCommitsTableComponent {
   displayCommits = computed(() => {
     const rawMetrics = this.commitMetrics();
     if (rawMetrics?.length) {
-      return rawMetrics;
+      return [...rawMetrics].reverse(); // the latest first
     }
 
     return [];

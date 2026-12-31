@@ -17,6 +17,19 @@ internal static class ProcessRunner
     public static (int ExitCode, string StdOut, string StdErr) Run(
         string fileName, IEnumerable<string> args, string workingDir, params (string Name, string Value)[] environment)
     {
+        var psi = StartInfo(fileName, args, workingDir);
+        foreach (var (name, value) in environment) psi.Environment[name] = value;
+
+        using var p = Process.Start(psi)!;
+        // Both at once: a full buffer of the one not being read would block the process.
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        p.WaitForExit();
+        return (p.ExitCode, stdout.Result, stderr.Result);
+    }
+
+    public static ProcessStartInfo StartInfo(string fileName, IEnumerable<string> args, string workingDir)
+    {
         var psi = new ProcessStartInfo
         {
             FileName = fileName,
@@ -29,13 +42,6 @@ internal static class ProcessRunner
             StandardErrorEncoding = Encoding.UTF8,
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
-        foreach (var (name, value) in environment) psi.Environment[name] = value;
-
-        using var p = Process.Start(psi)!;
-        // Both at once: a full buffer of the one not being read would block the process.
-        var stdout = p.StandardOutput.ReadToEndAsync();
-        var stderr = p.StandardError.ReadToEndAsync();
-        p.WaitForExit();
-        return (p.ExitCode, stdout.Result, stderr.Result);
+        return psi;
     }
 }

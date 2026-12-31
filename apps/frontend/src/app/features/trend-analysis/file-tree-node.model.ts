@@ -17,8 +17,8 @@ export interface FileTreeNode {
   /** Change frequency for files */
   changeFreq?: number;
 
-  /** Average complexity for files */
-  avgComplexity?: number;
+  /** Current complexity for files */
+  complexity?: number;
 
   /** Number of files in this folder (for folder nodes) */
   fileCount?: number;

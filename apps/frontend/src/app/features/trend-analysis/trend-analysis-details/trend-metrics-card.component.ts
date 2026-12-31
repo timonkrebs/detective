@@ -1,6 +1,7 @@
 import { Component, input, computed } from '@angular/core';
 
 import { FileTrend } from '../../../model/trend-analysis-result';
+import { getLatestState } from '../utils';
 
 export interface MetricData {
   label: string;
@@ -20,6 +21,12 @@ export interface FolderMetricsData {
   files?: FileTrend[];
   complexityTrend?: Array<{ date: string; complexity: number; commit: string }>;
   sizeTrend?: Array<{ date: string; lines: number; commit: string }>;
+}
+
+function development(before: number | undefined, now: number): string {
+  return before === undefined || before === now
+    ? `${now}`
+    : `${before} → ${now}`;
 }
 
 @Component({
@@ -87,10 +94,19 @@ export class TrendMetricsCardComponent {
     // If fileTrend is provided, map it to metrics
     const fileData = this.fileTrend();
     if (fileData) {
+      const { complexity, lines } = getLatestState(fileData);
+      const [complexityBefore] = fileData.complexityTrend;
+      const [linesBefore] = fileData.sizeTrend;
       return [
         { label: 'Change Frequency', value: fileData.changeFrequency },
-        { label: 'Avg Complexity', value: fileData.averageComplexity },
-        { label: 'Avg Size', value: `${fileData.averageSize} lines` },
+        {
+          label: 'Complexity',
+          value: development(complexityBefore?.complexity, complexity),
+        },
+        {
+          label: 'Size',
+          value: `${development(linesBefore?.lines, lines)} lines`,
+        },
         { label: 'Total Changes', value: fileData.totalChanges },
       ];
     }

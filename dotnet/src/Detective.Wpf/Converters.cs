@@ -1,9 +1,22 @@
 using System;
 using System.Globalization;
+using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
 
 namespace Detective.Wpf;
+
+/// <summary>Places the points of a <c>TrendRow.Line</c> in the cell of a table.</summary>
+public sealed class TrendLineConverter : IValueConverter
+{
+    private const double Width = 160, Height = 16;
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        new PointCollection(((IEnumerable<(double X, double Y)>)value).Select(point => new Point(point.X * Width, (1 - point.Y) * Height)));
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
 
 /// <summary>Colors a hotspot/complexity score green → orange → red by magnitude.</summary>
 public sealed class ScoreToBrushConverter : IValueConverter

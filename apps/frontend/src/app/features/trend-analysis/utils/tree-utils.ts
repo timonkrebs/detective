@@ -2,6 +2,7 @@ import { FileTrend } from '../../../model/trend-analysis-result';
 import { FileTreeNode, FlatFileTreeNode } from '../file-tree-node.model';
 
 import { getNodePath } from './tree-accessors';
+import { getLatestState } from './trend-utils';
 
 /**
  * Builds a file tree from a flat list of file trends
@@ -36,7 +37,7 @@ export function buildFileTree(
         isFile,
         children: isFile ? undefined : [],
         changeFreq: isFile ? file.changeFrequency : undefined,
-        avgComplexity: isFile ? Math.round(file.averageComplexity) : undefined,
+        complexity: isFile ? getLatestState(file).complexity : undefined,
         isExpanded: false,
       };
 
@@ -74,7 +75,9 @@ export function filterFilesByScopes(
   return files.filter((file) =>
     scopes.some(
       (scope) =>
-        file.filePath.startsWith(scope + '/') || file.filePath === scope
+        scope === '.' || // a project in the root folder
+        file.filePath.startsWith(scope + '/') ||
+        file.filePath === scope
     )
   );
 }
