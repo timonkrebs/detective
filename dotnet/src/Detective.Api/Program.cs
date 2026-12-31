@@ -2,6 +2,7 @@ using Detective.Api;
 using Detective.Core;
 using Detective.Core.Analysis;
 using Detective.Core.Model;
+using Detective.Mcp;
 using System.Collections.Concurrent;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -14,19 +15,23 @@ builder.Services.AddSwaggerGen();
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
     p.WithOrigins("http://localhost:4300").AllowAnyHeader().AllowAnyMethod()));
 
-var app = builder.Build();
-
 // The repo this API analyzes. Defaults to the one around the CWD (like the original
 // Node backend); override per-request with ?path= or globally with DETECTIVE_REPO.
 // The engine refuses folders outside of git, so a request cannot create files just anywhere.
 var defaultRepo = Environment.GetEnvironmentVariable("DETECTIVE_REPO") ?? Directory.GetCurrentDirectory();
-var engines = new ConcurrentDictionary<string, DetectiveEngine>();
-DetectiveEngine EngineFor(HttpRequest req)
+var engines = new ConcurrentDictionary<(string Path, bool ReadOnly), DetectiveEngine>();
+DetectiveEngine EngineFor(HttpRequest req, bool readOnly = false)
 {
     var path = req.Query["path"].ToString();
-    var key = string.IsNullOrWhiteSpace(path) ? defaultRepo : Path.GetFullPath(path);
-    return engines.GetOrAdd(key, p => new DetectiveEngine(new AnalysisOptions { Path = p }));
+    var key = (string.IsNullOrWhiteSpace(path) ? defaultRepo : Path.GetFullPath(path), readOnly);
+    return engines.GetOrAdd(key, k => new DetectiveEngine(new AnalysisOptions { Path = k.Path, ReadOnly = k.ReadOnly }));
 }
+
+var context = new HttpContextAccessor();
+builder.Services.AddSingleton<IHttpContextAccessor>(context);
+builder.Services.AddMcpServer(new DetectiveMcp(() => EngineFor(context.HttpContext!.Request, readOnly: true)).Configure).WithHttpTransport();
+
+var app = builder.Build();
 
 static int? Number(HttpRequest req, string name, int min = 1) => int.TryParse(req.Query[name], out var n) && n >= min ? n : null;
 
@@ -99,6 +104,13 @@ app.MapGet("/api/trend-analysis", (HttpRequest req, CancellationToken cancel) =>
     Run(req, e => TrendPage.From(e.TrendsOfAllFiles(TrendLimitsFrom(req), cancel: cancel))));
 app.MapGet("/api/trend-analysis/stream", (HttpRequest req, CancellationToken cancel) =>
     TypedResults.ServerSentEvents(TrendPage.Stream(() => EngineFor(req), TrendLimitsFrom(req), cancel)));
+
+// ---- AI assistants ----------------------------------------------------------
+// Only under these names: a website could otherwise let a name of its own lead here and make the browser
+// of the user ask for whatever the tools tell (DNS rebinding). Other computers are kept out by the address
+// above, unless ASPNETCORE_URLS names another one.
+app.MapMcp("/mcp").RequireHost("localhost", "127.0.0.1");
+app.MapGet("/mcp", () => Results.StatusCode(StatusCodes.Status405MethodNotAllowed)).ExcludeFromDescription(); // there is no stream of events
 
 // Otherwise the fallback below would answer unknown API calls with the Angular app and status 200.
 app.Map("/api/{**rest}", (HttpRequest req) => Results.Json(

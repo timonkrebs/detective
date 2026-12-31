@@ -2,9 +2,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Detective.Core\Detective.Core.csproj" />
+    <ProjectReference Include="..\Detective.Mcp\Detective.Mcp.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.6.2" />
   </ItemGroup>
 

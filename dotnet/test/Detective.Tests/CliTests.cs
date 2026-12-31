@@ -17,6 +17,8 @@ public class CliTests
     [InlineData("--module", "--module needs a value")]
     [InlineData("--metric 1", "--metric must be one of McCabe, Length, not '1'")]
     [InlineData("--check --json", "--check needs a value")]
+    [InlineData("--mcp --limit-commits 5", "--limit-commits has no effect together with --mcp")]
+    [InlineData("--check main --mcp", "--check has no effect together with --mcp")]
     [InlineData("--min-together 0", "--min-together needs a whole number from 1 on, not '0'")]
     [InlineData("--min-fixes 0", "--min-fixes needs a whole number from 1 on, not '0'")]
     [InlineData("--analysis hotspot", "--analysis must be one of coupling, change-coupling, hidden-coupling, hotspots, bugfix-hotspots,")]

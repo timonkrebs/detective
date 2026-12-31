@@ -3,11 +3,13 @@ using System.Text.Json;
 using Detective.Core;
 using Detective.Core.Analysis;
 using Detective.Core.Model;
+using Detective.Mcp;
 
 try
 {
     var options = CliOptions.Parse(args);
     if (options.ShowHelp) CliOptions.PrintUsage();
+    else if (options.Mcp) await ServeAssistant(options);
     else if (options.Check != string.Empty) return Check(options);
     else Analyze(options);
     return 0;
@@ -16,6 +18,14 @@ catch (Exception e)
 {
     Console.Error.WriteLine(GitHub.IsRunning ? GitHub.Annotation("error", e.Message) : $"error: {e.Message}");
     return 1;
+}
+
+static async Task ServeAssistant(CliOptions options)
+{
+    // Assistants commit what they find in the working tree: it must not contain any new files.
+    var repository = new AnalysisOptions { Path = options.Path, DemoMode = options.Demo, ReadOnly = true };
+    Console.Error.WriteLine($"Detective .NET — MCP server for {repository.ResolvedPath}, waiting for a client on the standard input");
+    await DetectiveMcp.RunAsync(repository);
 }
 
 static int Check(CliOptions options)
@@ -75,6 +85,7 @@ internal sealed class CliOptions
     public string Path = string.Empty;
     public string Analysis = "all";
     public string Check = string.Empty;
+    public bool Mcp;
     public int? LimitCommits;
     public int LimitMonths;
     public int MinScore;
@@ -103,6 +114,7 @@ internal sealed class CliOptions
                         "team-alignment", "trend-analysis", "code", "all");
                     break;
                 case "--check" or "-c": o.Check = Value(args, ref i); break;
+                case "--mcp": o.Mcp = true; break;
                 case "--limit-commits": o.LimitCommits = Number(args, ref i, min: 0); break;
                 case "--limit-months": o.LimitMonths = Number(args, ref i, min: 0); break;
                 case "--min-score": o.MinScore = Number(args, ref i, min: -1); break;
@@ -119,6 +131,9 @@ internal sealed class CliOptions
                 default: throw new ArgumentException($"unknown argument '{args[i]}', see --help");
             }
         }
+        // The assistant decides about everything else in each of its questions.
+        if (o.Mcp && !o.ShowHelp && args.FirstOrDefault(arg => arg.StartsWith('-') && arg is not ("--mcp" or "--path" or "-p" or "--demo")) is { } other)
+            throw new ArgumentException($"{other} has no effect together with --mcp");
         return o;
     }
 
@@ -149,7 +164,7 @@ internal sealed class CliOptions
             """
             Detective .NET — forensic code analysis for .NET and Angular repositories.
 
-            Usage: detective [--path <dir>] [--analysis <name> | --check <branch>] [options]
+            Usage: detective [--path <dir>] [--analysis <name> | --check <branch> | --mcp] [options]
 
               -p, --path <dir>        Repository to analyze (default: current dir)
               -a, --analysis <name>   coupling | change-coupling | hidden-coupling |
@@ -160,6 +175,9 @@ internal sealed class CliOptions
                                       files forgotten that nearly always change along,
                                       do new dependencies break a rule? If so, the
                                       exit code is 2. Includes uncommitted changes.
+                  --mcp               Serve an AI assistant, such as Claude Code or
+                                      Codex, on the standard input and output. Only
+                                      --path and --demo go with it.
                   --limit-commits <n> Only consider the most recent <n> commits
                                       (default: 0, that is all; trend analysis
                                       without any limit: 100)
