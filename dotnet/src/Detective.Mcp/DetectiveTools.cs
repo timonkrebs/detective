@@ -76,7 +76,7 @@ internal sealed class DetectiveTools(Func<DetectiveEngine> findEngine)
             result.Rules == 0 ? null
                 : result.NewViolations.ConvertAll(violation => new Forbidden(violation.File, violation.UsedFile, Describe(violation.Rule))),
             result.Rules == 0 ? null : result.OldViolations.Count,
-            Join(NoteOnCheck(engine, result, branch), engine.NoteOnHistory()));
+            Join(NoteOnCheck(engine, result, branch), result.NoteOnCode(), engine.NoteOnHistory()));
     }
 
     /// <summary>Otherwise, empty lists would look like good news.</summary>

@@ -34,7 +34,8 @@ static int Check(CliOptions options)
     var result = engine.Check(options.Check, options.Limits);
 
     Console.Error.WriteLine($"Detective .NET — comparing {engine.RepoPath} with {result.Base[..7]} on {options.Check}");
-    WriteNote(engine);
+    WriteNote(engine.NoteOnHistory());
+    WriteNote(result.NoteOnCode());
 
     var writer = new ResultWriter(options.Json);
     writer.Check(result);
@@ -55,7 +56,7 @@ static void Analyze(CliOptions options)
         engine.FillCache();
     }
 
-    if (options.Analysis is not ("coupling" or "code")) WriteNote(engine); // these two do not look at the history
+    if (options.Analysis is not ("coupling" or "code")) WriteNote(engine.NoteOnHistory()); // these two do not look at it
 
     var limits = options.Limits;
     var criteria = new HotspotCriteria { Module = options.Module, MinScore = options.MinScore, Metric = options.Metric };
@@ -74,9 +75,9 @@ static void Analyze(CliOptions options)
 }
 
 // Without the whole history, few or no results do not mean that everything is fine.
-static void WriteNote(DetectiveEngine engine)
+static void WriteNote(string? note)
 {
-    if (engine.NoteOnHistory() is { } note) Console.Error.WriteLine($"note: {note}");
+    if (note != null) Console.Error.WriteLine($"note: {note}");
 }
 
 /// <summary>Parsed command-line options.</summary>

@@ -102,7 +102,8 @@ long as they are missing.
 Clone the repository with its whole history. In a shallow clone (`--depth`), the commits it
 begins with do not count, because Git shows them as if they had added all files. The results
 then come with a note that earlier changes are missing. In a partial clone (`--filter`), Git
-has to fetch the old versions of the files first, which can take long.
+has to fetch the old versions of the files first, which can take long. In a sparse checkout, only
+the code that is there can be analyzed.
 
 ## Solution layout
 

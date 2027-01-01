@@ -211,12 +211,18 @@ public sealed class CheckResult
     public int UncheckedFiles { get; set; }
     /// <summary>True if a shallow clone lacks earlier commits of the current branch.</summary>
     public bool IsHistoryIncomplete { get; set; }
+    /// <summary>True if there are rules, but a sparse checkout leaves out code.</summary>
+    public bool IsCodeIncomplete { get; set; }
     public List<MissingFile> MissingFiles { get; set; } = new();
     /// <summary>How many rules the dependencies had to follow.</summary>
     public int Rules { get; set; }
     public List<ForbiddenDependency> NewViolations { get; set; } = new();
     /// <summary>Those that were there before the change.</summary>
     public List<ForbiddenDependency> OldViolations { get; set; } = new();
+
+    /// <summary>What the rules could not find; null if nothing stood in their way.</summary>
+    public string? NoteOnCode() => !IsCodeIncomplete ? null
+        : "This is a sparse checkout: forbidden dependencies on files that it leaves out are not found.";
 }
 
 // ---- Hotspots --------------------------------------------------------------

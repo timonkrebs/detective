@@ -135,6 +135,26 @@ public class CheckTests
     }
 
     [Fact]
+    public void A_rule_can_be_about_code_that_a_sparse_checkout_leaves_out()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Git("update-index", "--skip-worktree", "B/Two.cs"); // somebody wants to hide a change, but the file is there
+        Assert.Null(Check(repo, "HEAD", "A -> B").NoteOnCode());
+        repo.Git("update-index", "--no-skip-worktree", "B/Two.cs");
+
+        repo.Git("sparse-checkout", "set", "A");
+
+        var result = Check(repo, "HEAD", "A -> B");
+        Assert.Equal((1, true), (result.Rules, result.IsCodeIncomplete));
+        Assert.Equal("This is a sparse checkout: forbidden dependencies on files that it leaves out are not found.", result.NoteOnCode());
+        Assert.Null(Check(repo, "HEAD").NoteOnCode()); // without a rule, nobody looks for any
+        Assert.Throws<InvalidDataException>(() => Check(repo, "HEAD", "A -> C"));
+
+        repo.Write(".detective/dotnet/config.json", """{ "filter": { "files": ["A/**"] }, "forbidden": [{ "from": "A", "to": "B" }] }""");
+        Assert.Throws<InvalidDataException>(() => new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).Check("HEAD"));
+    }
+
+    [Fact]
     public void One_side_of_a_rule_can_be_the_whole_repository()
     {
         using var repo = TempGitRepo.WithTwoProjects();

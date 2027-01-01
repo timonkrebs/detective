@@ -237,6 +237,19 @@ public class CliTests
     }
 
     [Fact]
+    public void Says_what_a_check_cannot_find_in_a_sparse_checkout()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "A", "to": "B" }] }""");
+        repo.Git("sparse-checkout", "set", "A");
+
+        var (exitCode, _, error) = Run(repo.Path, "--check", "HEAD");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("\nnote: This is a sparse checkout: ", error);
+    }
+
+    [Fact]
     public void In_GitHub_Actions_results_show_up_next_to_the_changed_file()
     {
         using var repo = new TempGitRepo();

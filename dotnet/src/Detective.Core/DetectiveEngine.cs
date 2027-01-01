@@ -198,7 +198,8 @@ public sealed class DetectiveEngine
     {
         var config = Config;
         var changes = new BranchChanges(RepoPath, branch);
-        var violations = FindViolations(config, changes);
+        var leftOut = config.Forbidden.Count > 0 ? FindCodeLeftOut(config) : [];
+        var violations = FindViolations(config, changes, leftOut);
         var changedFiles = changes.Files.Values.Concat(changes.NewFiles).ToList();
         return new CheckResult
         {
@@ -206,6 +207,7 @@ public sealed class DetectiveEngine
             ChangedFiles = changedFiles.Count,
             UncheckedFiles = changedFiles.Count - changedFiles.Count(new GlobMatcher(config.Filter.Files).IsMatch),
             IsHistoryIncomplete = _git.GetDateOfCutOff() != null,
+            IsCodeIncomplete = leftOut.Count > 0,
             MissingFiles = MissingFilesAnalyzer.Calc(
                 _git.GetMainLine(changes.Base), changes.Files, config, limits ?? Limits.None, WhatExists()),
             Rules = config.Forbidden.Count,
@@ -225,18 +227,26 @@ public sealed class DetectiveEngine
         };
     }
 
+    /// <summary>The code that a sparse checkout leaves out. Some files only have the mark for that, but are there.</summary>
+    private List<string> FindCodeLeftOut(Config config)
+    {
+        var filter = new GlobMatcher(config.Filter.Files);
+        return _git.GetFilesLeftOut().Where(file => filter.IsMatch(file) && !File.Exists(Path.Combine(RepoPath, file))).ToList();
+    }
+
     /// <summary>
     /// The violations that are new, and those that are not: a new rule must not hold up everyone
     /// until the older code obeys it.
     /// </summary>
-    private ILookup<bool, ForbiddenDependency> FindViolations(Config config, BranchChanges changes)
+    /// <param name="leftOut">What a sparse checkout leaves out. That does not make a rule about it wrong.</param>
+    private ILookup<bool, ForbiddenDependency> FindViolations(Config config, BranchChanges changes, List<string> leftOut)
     {
         var violations = new List<ForbiddenDependency>();
         if (config.Forbidden.Count > 0)
         {
             var deps = Deps(config);
             var rules = new DependencyRules(config.Forbidden);
-            rules.EnsureTheyApplyTo(deps.Keys, _options.ConfigPath);
+            rules.EnsureTheyApplyTo([.. deps.Keys, .. leftOut], _options.ConfigPath);
             // Generated files that are not in git would be missing in the older state and seem new.
             var files = _git.GetAllFiles();
             violations = rules.FindViolations(deps).FindAll(v => files.Contains(v.File) && files.Contains(v.UsedFile));

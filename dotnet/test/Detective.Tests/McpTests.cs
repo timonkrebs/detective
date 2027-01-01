@@ -137,6 +137,25 @@ public class McpTests : IClassFixture<WebApplicationFactory<Program>>
         Assert.Equal($"{commit} on origin/main", (await Call(client, "check_changes")).Result.GetProperty("comparedWith").GetString());
     }
 
+    [Fact]
+    public async Task Checks_a_sparse_checkout_as_far_as_possible()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        for (var i = 0; i < 5; i++) repo.Change($"change {i}", ("A/One.cs", $"class One {{ int x{i}; }}"), ("B/Two.cs", $"class Two {{ int x{i}; }}"));
+        repo.Change("configure", (".detective/dotnet/config.json", """{ "forbidden": [{ "from": "A", "to": "B" }] }"""));
+        repo.Git("sparse-checkout", "set", "A", ".detective/dotnet");
+        repo.Write("A/One.cs", "class One { Two two; }");
+        await using var client = await Start(repo);
+
+        var text = (await Call(client, "check_changes", new() { ["branch"] = "HEAD" })).Text;
+
+        Assert.EndsWith("""
+            "changedFiles":1,"possiblyForgotten":[{"file":"B/Two.cs","changedAlongWith":"A/One.cs","together":"6 of 6 commits"}],
+            "newForbiddenDependencies":[],"olderForbiddenDependencies":0,
+            "note":"This is a sparse checkout: forbidden dependencies on files that it leaves out are not found."}
+            """.ReplaceLineEndings(""), text);
+    }
+
     /// <summary>An empty result would look like good news.</summary>
     [Fact]
     public async Task Says_when_there_is_nothing_to_analyze()
