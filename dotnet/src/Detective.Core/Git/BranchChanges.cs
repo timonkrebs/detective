@@ -101,13 +101,10 @@ internal sealed class BranchChanges
         try
         {
             using var temp = new TempFolder();
-            lock (temp)
-            {
-                var index = GitPath("index");
-                if (File.Exists(index)) File.Copy(index, temp.PathOf("index"));
-                var changes = ReadDiff(ProcessRunner.Git(_repoPath, [.. CompleteIndex, .. DiffToBase], ("GIT_INDEX_FILE", temp.PathOf("index"))));
-                return FindMovedFiles(changes, newFiles, temp);
-            }
+            var index = GitPath("index");
+            if (File.Exists(index)) File.Copy(index, temp.PathOf("index"));
+            var changes = ReadDiff(ProcessRunner.Git(_repoPath, [.. CompleteIndex, .. DiffToBase], ("GIT_INDEX_FILE", temp.PathOf("index"))));
+            return FindMovedFiles(changes, newFiles, temp);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

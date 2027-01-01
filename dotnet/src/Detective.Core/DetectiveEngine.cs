@@ -32,6 +32,16 @@ public sealed class DetectiveEngine
         _trends = new TrendAnalyzer(RepoPath, _git, options.DemoMode);
     }
 
+    /// <summary>
+    /// Leaves neither Git commands nor temporary files behind when somebody stops the program, and ends all analyses. A web
+    /// server does not need this, because it answers the running requests before it ends.
+    /// </summary>
+    public static void StopAll()
+    {
+        ProcessRunner.StopAll();
+        TempFolder.DeleteAll();
+    }
+
     /// <summary>Root of the analyzed repository; the configured path may be any folder in it.</summary>
     public string RepoPath { get; }
 
@@ -281,14 +291,16 @@ public sealed class DetectiveEngine
     {
         using var temp = new TempFolder();
         var folder = temp.PathOf("base");
-        lock (temp) changes.ExportBase(folder);
+        changes.ExportBase(folder);
 
         // Whoever renames a folder also has to change its rules. The old ones know the old name.
         var oldRules = ConfigService.TryRead(Path.Combine(folder, _options.ConfigPath))?.Forbidden;
         var rules = new DependencyRules(config.Forbidden.Concat(oldRules ?? new List<DependencyRule>()));
 
         // All files, because the filter may have changed, too. What was there before is not new.
-        return rules.FindViolations(BuildDeps(folder, new[] { "**/*.cs", "**/*.ts" }));
+        var violations = rules.FindViolations(BuildDeps(folder, new[] { "**/*.cs", "**/*.ts" }));
+        temp.EnsureItStillExists(); // or older violations would seem new
+        return violations;
     }
 
     /// <summary>Roslyn x-ray over every analyzed C# file in the working tree.</summary>

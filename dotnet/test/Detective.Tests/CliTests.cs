@@ -228,26 +228,83 @@ public class CliTests
     [Theory]
     [InlineData("INT")] // Ctrl+C
     [InlineData("TERM")]
-    public void A_check_that_is_stopped_leaves_nothing_behind(string signal)
+    [InlineData("HUP")] // somebody closes the window
+    [InlineData("TERM", "Git waits")] // such as for a server that does not answer
+    [InlineData("TERM", "cleans up")] // it has already started to delete the files
+    public void A_check_that_is_stopped_leaves_nothing_behind(string signal, string moment = "reads files")
     {
         if (OperatingSystem.IsWindows()) return; // has no such signals
-        using var repo = new TempGitRepo();
-        repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "!Data", "to": "Data" }] }""");
-        repo.Write("All.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
-        repo.Write("Data/Db.cs", "class Db { }");
-        for (var i = 0; i < 300; i++) repo.Write($"Code/Class{i}.cs", $"class Class{i} {{ Db db; }}");
-        repo.Commit("init");
+        using var repo = WithViolations(1000);
         var temp = Directory.CreateTempSubdirectory("det-test-");
         try
         {
+            var (started, ended) = (Path.Combine(temp.FullName, "started"), Path.Combine(temp.FullName, "ended"));
+            if (moment == "Git waits")
+            {
+                repo.Git("config", "filter.slow.clean", $"touch '{started}'; while [ -e '{started}' ]; do sleep 0.1; done; touch '{ended}'");
+                repo.Write(".gitattributes", "*.ts filter=slow");
+                repo.Write("Data/db.ts", "export class Db { x = 1; }");
+            }
             using var process = Start(new() { ["TMPDIR"] = temp.FullName }, repo.Path, "--check", "HEAD");
-            while (!process.HasExited && !temp.GetDirectories("detective-*").Any(folder => Directory.Exists(Path.Combine(folder.FullName, "base")))) Thread.Sleep(1);
+            while (!process.HasExited && !(moment == "Git waits" ? File.Exists(started) : HasFileBefore(temp, "Code/file0.ts"))) Thread.Sleep(1);
+            if (moment == "cleans up")
+            {
+                while (!process.HasExited && !HasFileBefore(temp, "Data/db.ts")) Thread.Sleep(1); // the last one
+                var code = Path.Combine(temp.GetDirectories("detective-*").Single().FullName, "base/Code");
+                while (!process.HasExited && Enumerable.Range(0, 1000).All(i => File.Exists(Path.Combine(code, $"file{i}.ts")))) { }
+            }
             Process.Start("sh", ["-c", $"kill -{signal} {process.Id}"]).WaitForExit();
-            process.WaitForExit();
+            Assert.True(process.WaitForExit(30_000));
             Assert.Empty(temp.GetFileSystemInfos("detective-*"));
+            Assert.DoesNotContain("error", process.StandardError.ReadToEnd()); // such as that Git failed
+            if (signal == "TERM" && moment != "cleans up") Assert.Equal(128 + 15, process.ExitCode); // the others can be switched off for the tests
+
+            if (moment != "Git waits") return;
+            File.Delete(started);
+            Thread.Sleep(1000);
+            Assert.False(File.Exists(ended)); // or the commands would have gone on without the check
         }
         finally { temp.Delete(recursive: true); }
     }
+
+    /// <summary>In a container, a signal does not always end the program. Without its files, every violation would be a new one.</summary>
+    [Fact]
+    public void A_check_without_its_files_gives_no_result()
+    {
+        if (OperatingSystem.IsWindows()) return; // has no shell for the script
+        using var repo = WithViolations(1);
+        var temp = Directory.CreateTempSubdirectory("det-test-");
+        try
+        {
+            // The old file becomes a pipe. Whoever reads it waits until there is something in it.
+            repo.Git("config", "filter.pipe.smudge", "file=$(ls \"$TMPDIR\"/detective-*/base/Code/file0.ts) && rm \"$file\" && mkfifo \"$file\" && cat");
+            repo.Change("use the filter", (".gitattributes", "Data/* filter=pipe"));
+            using var process = Start(new() { ["TMPDIR"] = temp.FullName }, repo.Path, "--check", "HEAD");
+            while (!process.HasExited && !HasFileBefore(temp, "Data/db.ts")) Thread.Sleep(1); // the last one
+
+            var folder = temp.GetDirectories("detective-*").Single().FullName;
+            Assert.True(Process.Start("sh", ["-c", $"exec > '{folder}/base/Code/file0.ts'; mv '{folder}' '{temp}/moved'"]).WaitForExit(30_000));
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            Assert.StartsWith("error: ", error);
+            Assert.Equal(1, process.ExitCode);
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    private static TempGitRepo WithViolations(int count)
+    {
+        var repo = new TempGitRepo();
+        repo.Write(".detective/dotnet/config.json", """{ "filter": { "files": ["**/*.ts"] }, "forbidden": [{ "from": "Code", "to": "Data" }] }""");
+        for (var i = 0; i < count; i++) repo.Write($"Code/file{i}.ts", "import { Db } from '../Data/db';\nnew Db();\n");
+        repo.Write("Data/db.ts", "export class Db { }");
+        repo.Commit("init");
+        return repo;
+    }
+
+    /// <summary>Whether the check has already written this file, as it was before the change, into the folder for temporary files.</summary>
+    private static bool HasFileBefore(DirectoryInfo temp, string file) =>
+        temp.GetDirectories("detective-*").Any(folder => File.Exists(Path.Combine(folder.FullName, "base", file)));
 
     [Fact]
     public void Says_that_a_shallow_clone_lacks_earlier_changes()

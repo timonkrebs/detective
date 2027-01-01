@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 
@@ -5,6 +6,9 @@ namespace Detective.Core.Git;
 
 internal static class ProcessRunner
 {
+    private static readonly HashSet<Process> Running = new();
+    private static bool _isStopped;
+
     /// <summary>What a git command prints. If it fails, its error message is thrown.</summary>
     public static string Git(string repoPath, string[] args, params (string Name, string Value)[] environment)
     {
@@ -20,18 +24,55 @@ internal static class ProcessRunner
         var psi = StartInfo(args, repoPath);
         foreach (var (name, value) in environment) psi.Environment[name] = value;
 
-        using var p = Process.Start(psi)!;
-        p.StandardInput.Close();
-        // The process does not close them itself, and a server that is hardly busy would collect hundreds of open pipes.
-        using var output = p.StandardOutput;
-        using var error = p.StandardError;
-        // Both at once: a full buffer of the one not being read would block the process. LongRunning means a thread of
-        // its own: when there are many requests, those of the pool may all be waiting for Git.
-        var stderr = Task.Factory.StartNew(
-            error.ReadToEnd, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        var stdout = output.ReadToEnd();
-        p.WaitForExit();
-        return (p.ExitCode, stdout, stderr.Result);
+        using var p = Start(psi);
+        try
+        {
+            p.StandardInput.Close();
+            // The process does not close them itself, and a server that is hardly busy would collect hundreds of open pipes.
+            using var output = p.StandardOutput;
+            using var error = p.StandardError;
+            // Both at once: a full buffer of the one not being read would block the process. LongRunning means a thread of
+            // its own: when there are many requests, those of the pool may all be waiting for Git.
+            var stderr = Task.Factory.StartNew(
+                error.ReadToEnd, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            var stdout = output.ReadToEnd();
+            p.WaitForExit();
+            return (p.ExitCode, stdout, stderr.Result);
+        }
+        finally
+        {
+            lock (Running) Running.Remove(p);
+        }
+    }
+
+    private static Process Start(ProcessStartInfo info)
+    {
+        lock (Running)
+        {
+            if (_isStopped) throw new InvalidOperationException("Detective was stopped.");
+            var process = Process.Start(info)!;
+            Running.Add(process);
+            return process;
+        }
+    }
+
+    /// <summary>
+    /// For the end of the program: after this, no command runs or starts any more. Git would go on without the program, and
+    /// it may be waiting for a server that does not answer. On Windows, it does not notice Ctrl+C.
+    /// </summary>
+    public static void StopAll()
+    {
+        lock (Running)
+        {
+            _isStopped = true;
+            foreach (var process in Running)
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                    process.WaitForExit(1000);
+                }
+                catch (Exception e) when (e is InvalidOperationException or Win32Exception or AggregateException) { /* it has just ended */ }
+        }
     }
 
     public static ProcessStartInfo StartInfo(IEnumerable<string> args, string repoPath)

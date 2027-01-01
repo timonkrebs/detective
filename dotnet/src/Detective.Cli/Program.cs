@@ -1,9 +1,15 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Detective.Core;
 using Detective.Core.Analysis;
 using Detective.Core.Model;
 using Detective.Mcp;
+
+var stopped = new ManualResetEventSlim();
+using var interrupted = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop); // Ctrl+C
+using var terminated = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
+using var closed = PosixSignalRegistration.Create(PosixSignal.SIGHUP, Stop); // the window
 
 try
 {
@@ -16,8 +22,20 @@ try
 }
 catch (Exception e)
 {
-    Console.Error.WriteLine(GitHub.IsRunning ? GitHub.Annotation("error", e.Message) : $"error: {e.Message}");
+    // Ctrl+C also ends Git. That it failed can be known before the signal arrives here, but is not what went wrong.
+    if (!stopped.Wait(100)) Console.Error.WriteLine(GitHub.IsRunning ? GitHub.Annotation("error", e.Message) : $"error: {e.Message}");
     return 1;
+}
+finally
+{
+    // The signal is about to end the program. From that, the shell knows that it has to stop a script as well.
+    if (stopped.IsSet) Thread.Sleep(2000);
+}
+
+void Stop(PosixSignalContext signal)
+{
+    stopped.Set();
+    DetectiveEngine.StopAll();
 }
 
 static async Task ServeAssistant(CliOptions options)

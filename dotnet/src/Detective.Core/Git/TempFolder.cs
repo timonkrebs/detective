@@ -1,21 +1,43 @@
-using System.Runtime.InteropServices;
+namespace Detective.Core.Git;
 
-namespace Detective.Core.Infrastructure;
-
-/// <summary>
-/// A folder outside of the repository for files that are only needed for a moment. On Unix, only this user can read it.
-/// Whoever has a lock on it can be sure that it stays: Git would create a folder again that is deleted while it writes files there.
-/// </summary>
+/// <summary>A folder outside of the repository for files that are only needed for a moment. On Unix, only this user can read it.</summary>
 internal sealed class TempFolder : IDisposable
 {
-    private readonly DirectoryInfo _folder = Create();
-    private readonly PosixSignalRegistration[] _stops;
+    private static readonly HashSet<TempFolder> Existing = new();
+    private static bool _isStopped;
+    private readonly DirectoryInfo _folder;
 
-    /// <summary>Also deletes the folder if somebody does not wait for the end of the program, but stops it with Ctrl+C.</summary>
-    public TempFolder() =>
-        _stops = [PosixSignalRegistration.Create(PosixSignal.SIGINT, _ => Delete()), PosixSignalRegistration.Create(PosixSignal.SIGTERM, _ => Delete())];
+    public TempFolder()
+    {
+        lock (Existing)
+        {
+            if (_isStopped) throw new InvalidOperationException("Detective was stopped.");
+            _folder = Create();
+            Existing.Add(this);
+        }
+    }
 
     public string PathOf(string name) => Path.Combine(_folder.FullName, name);
+
+    /// <summary>If it was deleted meanwhile, whoever read the files in it may have missed some.</summary>
+    public void EnsureItStillExists()
+    {
+        lock (this)
+            if (!Directory.Exists(_folder.FullName)) throw new IOException($"Somebody stopped Detective or deleted the folder {_folder.FullName}.");
+    }
+
+    /// <summary>
+    /// For the end of the program: after this, there are none and no new ones. If Git still wrote files into one of them,
+    /// it would create the folder again.
+    /// </summary>
+    public static void DeleteAll()
+    {
+        lock (Existing)
+        {
+            _isStopped = true;
+            foreach (var folder in Existing) folder.Delete();
+        }
+    }
 
     private static DirectoryInfo Create()
     {
@@ -29,8 +51,8 @@ internal sealed class TempFolder : IDisposable
 
     public void Dispose()
     {
-        foreach (var stop in _stops) stop.Dispose();
         Delete();
+        lock (Existing) Existing.Remove(this); // not before: somebody can stop the program meanwhile, and it has to wait for this
     }
 
     private void Delete()
