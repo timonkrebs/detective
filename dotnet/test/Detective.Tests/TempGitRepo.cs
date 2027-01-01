@@ -16,6 +16,7 @@ public sealed class TempGitRepo : IDisposable
         Git("config", "user.email", "test@example.com");
         Git("config", "user.name", "Test User");
         Git("config", "commit.gpgsign", "false");
+        Git("config", "core.excludesFile", ""); // whoever uses Detective a lot may ignore .detective everywhere
     }
 
     /// <summary>The projects A and B with one class each, in a single commit.</summary>
@@ -103,6 +104,12 @@ public sealed class TempGitRepo : IDisposable
 
     public void Dispose()
     {
-        try { Directory.Delete(Path, recursive: true); } catch { /* best effort */ }
+        try
+        {
+            if (OperatingSystem.IsWindows()) // does not delete what nobody may write, such as the objects of Git
+                foreach (var file in Directory.GetFiles(Path, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+            Directory.Delete(Path, recursive: true);
+        }
+        catch { /* best effort */ }
     }
 }

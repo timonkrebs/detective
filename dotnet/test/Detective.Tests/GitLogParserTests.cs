@@ -177,7 +177,7 @@ public class GitLogParserTests
         // Any signature will do: this one makes Git fail as soon as it looks at it.
         repo.Write("signed", repo.Git("cat-file", "commit", "HEAD").Replace("\n\n", "\ngpgsig x\n\n"));
         repo.Git("update-ref", "HEAD", repo.Git("hash-object", "-t", "commit", "-w", "signed").Trim());
-        using var clone = repo.ShallowClone(3); // lacks the first commit of the main line, but not that of the other repository
+        using var clone = repo.ShallowClone(3); // cuts off the commit of the branch, but has the first ones of both repositories
 
         foreach (var each in new[] { repo, clone })
         {
@@ -195,6 +195,7 @@ public class GitLogParserTests
         [
             git.GetLog(forceRefresh: true), git.GetMainLine("HEAD"), git.GetMainLine("HEAD", "--raw", "--no-abbrev"),
             git.GetCommits("HEAD", after: null), string.Join("\n", git.GetMainLineCommits()), string.Join("\n", git.GetFiles("HEAD")),
+            $"{git.GetDateOfCutOff()}",
         ];
     }
 

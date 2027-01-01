@@ -192,7 +192,7 @@ public class AnalyzerTests
         var alignment = TeamAlignmentAnalyzer.Calc(log, config, Limits.None, byUser: true, demoMode: false);
         Assert.Equal(new[] { 2, 1, 1 }, config.Scopes.Select(scope => alignment.Modules[scope].Changes.Values.Sum()));
 
-        var hotspots = new HotspotAnalyzer(Path.GetTempPath());
+        var hotspots = new HotspotAnalyzer(Path.GetTempPath(), exists: _ => false);
         var aggregated = hotspots.AggregateHotspots(log, config, new HotspotCriteria { MinScore = -1 }, Limits.None);
         Assert.Equal(config.Scopes, aggregated.Aggregated.Select(module => module.Module).Order());
         Assert.Equal(new[] { "Models/Item.cs", "Program.cs" }, FilesOf("."));
@@ -204,6 +204,20 @@ public class AnalyzerTests
         IEnumerable<string> FilesOf(string module) => hotspots
             .FindHotspotFiles(log, config, new HotspotCriteria { MinScore = -1, Module = module }, Limits.None)
             .Hotspots.Select(hotspot => hotspot.FileName).Order(StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public void A_hotspot_that_took_over_the_name_of_another_file_counts_once_per_commit()
+    {
+        var log = GitLogParserTests.Log(
+            GitLogParserTests.Commit("the new one takes over the name", GitLogParserTests.Renamed("NewMap.cs", "Map.cs")),
+            GitLogParserTests.Commit("remove the old one", "Map.cs"),
+            GitLogParserTests.Commit("change both", "Map.cs", "NewMap.cs"));
+        var config = new Config { Scopes = new() { "." } };
+
+        var hotspot = Assert.Single(new HotspotAnalyzer(Path.GetTempPath(), exists: _ => false)
+            .FindHotspotFiles(log, config, new HotspotCriteria { MinScore = -99 }, Limits.None).Hotspots);
+        Assert.Equal(("Map.cs", 3, 4), (hotspot.FileName, hotspot.Commits, hotspot.ChangedLines));
     }
 
     [Fact]

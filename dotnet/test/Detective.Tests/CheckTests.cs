@@ -345,22 +345,94 @@ public class CheckTests
 
     /// <summary>If its content changed a lot, Git says that one file was deleted and another one added.</summary>
     [Theory]
-    [InlineData(false, 3)]
-    [InlineData(true, 4)]
-    public void A_file_that_moved_along_with_its_folder_counts_once(bool leavesLink, int expected)
+    [InlineData("Old/Model", "New")]
+    [InlineData("Old/Model", "Old")] // one level up
+    [InlineData("Old/Model", "New", false)] // somebody moves the files without telling Git
+    [InlineData("Old", "New", true, true)] // for those who still use the old name
+    public void A_file_that_moves_along_with_its_folder_stays_the_same(string from, string to, bool withGit = true, bool leavesLink = false)
     {
         if (leavesLink && OperatingSystem.IsWindows()) return; // only lets administrators create links
-        using var repo = new TempGitRepo();
-        foreach (var name in new[] { "one", "two", "three" }) repo.Write($"Old/{name}.txt", $"This text about {name}\nhas some lines\nthat stay the same.\n");
+        using var repo = WithRule();
+        var names = new[] { "One", "Two", "Three", "Index" };
+        foreach (var name in names) repo.Write($"{from}/{name}.cs", $"class {name}\n{{\n    // This text about {name}\n    // stays the same.\n}}\n");
+        repo.Write($"{from}/Index.cs", "class Index { Db db; }");
         repo.Commit("init");
 
-        repo.Git("mv", "Old", "New");
-        repo.Write("New/two.txt", "Something else");
-        if (leavesLink) Directory.CreateSymbolicLink(Path.Combine(repo.Path, "Old"), "New"); // for those who still use the old name
-        repo.Commit("move");
+        Directory.CreateDirectory(Path.Combine(repo.Path, to));
+        foreach (var name in names) File.Move(Path.Combine(repo.Path, $"{from}/{name}.cs"), Path.Combine(repo.Path, $"{to}/{name}.cs"));
+        repo.Write($"{to}/Index.cs", "class Index { Db other; }");
+        Directory.Delete(Path.Combine(repo.Path, from));
+        if (leavesLink) Directory.CreateSymbolicLink(Path.Combine(repo.Path, from), to);
+        if (withGit) repo.Git("add", "-A");
 
-        var result = Check(repo, "HEAD~1");
-        Assert.Equal((expected, expected), (result.ChangedFiles - 1, result.UncheckedFiles - 1)); // without the new configuration
+        var result = ReadOnly(repo).Check("HEAD");
+        Assert.Empty(result.NewViolations);
+        Assert.Equal($"{to}/Index.cs", Assert.Single(result.OldViolations).File);
+        Assert.Equal(leavesLink ? 5 : 4, result.ChangedFiles);
+    }
+
+    /// <summary>Most files of the folder are in Sales now. But there have been others with the same names before.</summary>
+    [Fact]
+    public void Git_knows_best_where_a_file_went()
+    {
+        using var repo = WithRule();
+        foreach (var name in new[] { "One", "Two", "Three" }) repo.Write($"Orders/{name}.cs", $"class {name}\n{{\n    // Something about {name}\n}}\n");
+        repo.Write("Orders/Helper.cs", "class Helper\n{\n    // It should not know the database.\n    Db db;\n}\n");
+        repo.Write("Orders/Index.cs", "class Index { Db db; }");
+        repo.Write("Orders/Map.cs", "class Map { }");
+        repo.Write("Billing/Invoice.cs", "class Invoice { }");
+        foreach (var name in new[] { "Helper", "Index" }) repo.Write($"Sales/{name}.cs", $"class Sales{name} {{ }}");
+        for (var i = 1; i <= 5; i++) repo.Change("change", ("Sales/Map.cs", $"class SalesMap {{ int x{i}; }}"), ("Sales/MapTests.cs", $"class MapTests {{ int x{i}; }}"));
+
+        repo.Git("mv", "Orders/One.cs", "Orders/Two.cs", "Orders/Three.cs", "Sales");
+        repo.Git("mv", "Orders/Helper.cs", "Billing");
+        repo.Write("Sales/Helper.cs", "class SalesHelper { Db db; }");
+        repo.Git("rm", "-q", "Orders/Index.cs", "Orders/Map.cs");
+        repo.Write("Sales/Index.cs", "class SalesIndex { Db db; }"); // has the content of the other one now
+
+        var result = ReadOnly(repo).Check("HEAD");
+        Assert.Equal(["Billing/Helper.cs", "Sales/Index.cs"], result.OldViolations.Select(violation => violation.File).Order());
+        Assert.Equal("Sales/Helper.cs", Assert.Single(result.NewViolations).File);
+        Assert.Empty(result.MissingFiles); // Sales/Map.cs is the same as before, so its tests can be, too
+        Assert.Equal(8, result.ChangedFiles);
+    }
+
+    /// <summary>Assistants often work next to each other in worktrees of the same repository.</summary>
+    [Fact]
+    public void Another_repository_in_this_one_counts_once()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Git("worktree", "add", "-q", "-b", "other", "Trees/other");
+        Assert.Equal(1, ReadOnly(repo).Check("HEAD").ChangedFiles);
+
+        // Git cannot add one without any commits. It recognizes the files that somebody moved all the same.
+        repo.Git("init", "-q", "Trees/new");
+        repo.Write("Trees/new/New.cs", "class New { }");
+        File.Move(Path.Combine(repo.Path, "A/One.cs"), Path.Combine(repo.Path, "B/One.cs"));
+        Assert.Equal(3, ReadOnly(repo).Check("HEAD").ChangedFiles);
+    }
+
+    /// <summary>Not even what hardly anybody would notice: an object without content, or a part of a split index.</summary>
+    [Theory]
+    [InlineData("false")]
+    [InlineData("true")]
+    public void Checking_writes_nothing_into_the_repository(string splitIndex)
+    {
+        using var repo = WithRule();
+        repo.Git("config", "core.splitIndex", splitIndex);
+        repo.Write("A/One.cs", "class One { Db db; }");
+        repo.Commit("init");
+        File.SetLastWriteTimeUtc(Path.Combine(repo.Path, "A/One.cs"), DateTime.UtcNow.AddMinutes(-5));
+        foreach (var name in new[] { "Two", "Three", "Four" }) repo.Write($"A/{name}.cs", $"class {name} {{ }}"); // enough to divide the index anew
+        var before = Files();
+
+        var result = ReadOnly(repo).Check("HEAD");
+
+        Assert.Equal((3, 1), (result.ChangedFiles, result.OldViolations.Count));
+        Assert.Equal(before, Files());
+
+        IEnumerable<(string, string)> Files() => Directory.GetFiles(repo.Path, "*", SearchOption.AllDirectories).Order()
+            .Select(file => (file, Convert.ToBase64String(File.ReadAllBytes(file)))).ToList();
     }
 
     [Fact]
@@ -387,6 +459,19 @@ public class CheckTests
         static string Error(TempGitRepo repo, string branch) =>
             Assert.Throws<InvalidOperationException>(() => Check(repo, branch)).Message;
     }
+
+    /// <summary>A project in which only the code in the folder Data may use the class <c>Db</c>. Nothing is committed yet.</summary>
+    private static TempGitRepo WithRule()
+    {
+        var repo = new TempGitRepo();
+        repo.Write("Shop.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        repo.Write("Data/Db.cs", "class Db { }");
+        repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "!Data", "to": "Data" }] }""");
+        return repo;
+    }
+
+    /// <summary>With an engine that leaves no configuration in the repository, which would be one more new file.</summary>
+    private static DetectiveEngine ReadOnly(TempGitRepo repo) => new(new AnalysisOptions { Path = repo.Path, ReadOnly = true });
 
     private static CheckResult Check(TempGitRepo repo, string branch, params string[] rules)
     {

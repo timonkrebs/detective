@@ -77,17 +77,19 @@ public sealed class DetectiveEngine
         int minTogether = HiddenCouplingAnalyzer.DefaultMinTogether, Limits? limits = null, string module = "")
     {
         var config = Config;
-        return HiddenCouplingAnalyzer.Calc(GetLog(), Deps(config), config, minTogether, limits ?? Limits.None, module);
+        var exists = WhatExists();
+        return HiddenCouplingAnalyzer.Calc(GetLog(), Deps(config), config, minTogether, limits ?? Limits.None, module)
+            .FindAll(pair => exists(pair.FileA) && exists(pair.FileB));
     }
 
     public TeamAlignmentResult TeamAlignment(bool byUser = false, Limits? limits = null) =>
         TeamAlignmentAnalyzer.Calc(GetLog(), Config, limits ?? Limits.None, byUser, _options.DemoMode);
 
     public HotspotResult Hotspots(HotspotCriteria criteria, Limits? limits = null) =>
-        new HotspotAnalyzer(RepoPath).FindHotspotFiles(GetLog(), Config, criteria, limits ?? Limits.None);
+        new HotspotAnalyzer(RepoPath, WhatExists()).FindHotspotFiles(GetLog(), Config, criteria, limits ?? Limits.None);
 
     public AggregatedHotspotsResult AggregatedHotspots(HotspotCriteria criteria, Limits? limits = null) =>
-        new HotspotAnalyzer(RepoPath).AggregateHotspots(GetLog(), Config, criteria, limits ?? Limits.None);
+        new HotspotAnalyzer(RepoPath, WhatExists()).AggregateHotspots(GetLog(), Config, criteria, limits ?? Limits.None);
 
     /// <summary>The files where the largest share of the changes fixed a bug come first.</summary>
     public List<BugfixHotspot> BugfixHotspots(
@@ -200,8 +202,7 @@ public sealed class DetectiveEngine
         var changes = new BranchChanges(RepoPath, branch);
         var leftOut = config.Forbidden.Count > 0 ? FindCodeLeftOut(config) : [];
         var violations = FindViolations(config, changes, leftOut);
-        // A file that moved along with its folder can be there twice: Git may say that it was deleted and another one added.
-        var changedFiles = changes.Files.Values.Concat(changes.NewFiles).Distinct().ToList();
+        var changedFiles = changes.Files.Values;
         return new CheckResult
         {
             Base = changes.Base,
@@ -217,15 +218,18 @@ public sealed class DetectiveEngine
         };
     }
 
-    /// <summary>Tells whether a file is still there, also if a sparse checkout leaves it out of the working tree.</summary>
+    /// <summary>
+    /// Tells whether Git still has a file, also if a sparse checkout leaves it out of the working tree. One that is ignored
+    /// by now or part of a submodule may be there, but it is none of this repository.
+    /// </summary>
     private Func<string, bool> WhatExists()
     {
-        var leftOut = new Lazy<HashSet<string>>(_git.GetFilesLeftOut);
+        var files = _git.GetAllFiles();
+        files.ExceptWith(_git.GetDeletedFiles());
         return file =>
         {
             var path = Path.Combine(RepoPath, file);
-            return (File.Exists(path) || SourceFiles.IsLink(path)) && !SourceFiles.IsBehindLink(RepoPath, file) // a link can also lead to a folder
-                || leftOut.Value.Contains(file);
+            return files.Contains(file) && (!Directory.Exists(path) || SourceFiles.IsLink(path)); // Git also lists submodules
         };
     }
 
@@ -233,7 +237,7 @@ public sealed class DetectiveEngine
     private List<string> FindCodeLeftOut(Config config)
     {
         var filter = new GlobMatcher(config.Filter.Files);
-        return _git.GetFilesLeftOut().Where(file => filter.IsMatch(file) && !File.Exists(Path.Combine(RepoPath, file))).ToList();
+        return _git.GetFilesLeftOut().Where(file => filter.IsMatch(file) && !SourceFiles.Exists(RepoPath, file)).ToList();
     }
 
     /// <summary>

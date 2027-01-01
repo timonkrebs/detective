@@ -70,15 +70,6 @@ public static class GitLogParser
         }
     }
 
-    /// <summary>Reads what <c>git diff -z --numstat</c> prints: files in the same format as in the log.</summary>
-    internal static List<FileChange> ParseDiff(string diff)
-    {
-        var files = new List<FileChange>();
-        using var fields = Fields(diff).GetEnumerator();
-        while (fields.MoveNext()) files.Add(ReadFile(fields.Current, fields));
-        return files;
-    }
-
     /// <summary>
     /// A commit is its quoted header and its hash, followed by a line break and the changed files if there
     /// are any (a merge has none). NUL ends every file and separates the commits. With <c>--raw</c>,

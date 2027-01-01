@@ -19,7 +19,18 @@ internal sealed class TempFolder : IDisposable
 
     public void Dispose()
     {
-        try { _folder.Delete(recursive: true); }
+        try
+        {
+            if (OperatingSystem.IsWindows()) AllowToDelete();
+            _folder.Delete(recursive: true);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the system clears the folder */ }
+    }
+
+    /// <summary>Windows does not delete files that nobody may write, and the objects of Git are such files.</summary>
+    private void AllowToDelete()
+    {
+        var withoutLinks = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (var file in _folder.EnumerateFiles("*", withoutLinks).Where(file => file.IsReadOnly)) file.IsReadOnly = false;
     }
 }

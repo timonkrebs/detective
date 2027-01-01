@@ -86,7 +86,7 @@ internal sealed class FileInspector
                 LargeCommits = largeCommits,
                 LastChange = latest,
                 Fixes = fixes.GetValueOrDefault(file, []),
-                Complexity = analyzed.Contains(file) && IsInGit(file) ? TryMeasure(FullPath(file)) : null,
+                Complexity = analyzed.Contains(file) ? TryMeasure(file) : null,
                 Trend = trends?.Files.Find(trend => trend.FileName == file),
                 Rules = _isAnalyzed.IsMatch(file) ? _rules.AppliedTo(file, _analyzedFiles) : [],
             };
@@ -117,10 +117,9 @@ internal sealed class FileInspector
         if (file == ".." || file.StartsWith("../") || Path.IsPathRooted(file))
             return [new(path, $"It is not in the repository {_repoPath}. Use a path relative to that folder.", IsKnown: false)];
         file = AsGitWritesIt(file);
-        if (_files.Contains(file)) return [new(file)];
-
         var inFolder = FilesIn(file).Where(IsInGit).Order(StringComparer.Ordinal).ToList();
         if (inFolder.Count > 0) return inFolder.Select(other => new Found(other));
+        if (_files.Contains(file)) return [new(file)]; // comes second: to Git, a file is still there if a folder just took its place
 
         // Somebody can also ask for the old name of a file that was moved, and the new one may end like that.
         var isOldName = _changes.CountCommits(file).All > 0;
@@ -141,8 +140,10 @@ internal sealed class FileInspector
     /// <summary>On Linux, a name can hold a <c>\</c>. Otherwise, somebody writes the path as on Windows.</summary>
     private string ToRepoPath(string path)
     {
-        var exact = Path.GetRelativePath(_repoPath, Path.GetFullPath(path, _repoPath));
-        return _files.Contains(exact) || _changes.CountCommits(exact).All > 0 ? exact : PathUtils.ToRepoPath(_repoPath, path);
+        var usual = PathUtils.ToRepoPath(_repoPath, path);
+        if (Path.DirectorySeparatorChar != '/') return usual;
+        var exact = Path.TrimEndingDirectorySeparator(Path.GetRelativePath(_repoPath, Path.GetFullPath(path, _repoPath)));
+        return Path.Exists(FullPath(exact)) || _changes.CountCommits(exact).All > 0 && !Path.Exists(FullPath(usual)) ? exact : usual;
     }
 
     /// <summary>
@@ -166,11 +167,8 @@ internal sealed class FileInspector
         (_files.Contains(file) || !_files.Any(other => string.Equals(other, file, StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>Null as well if the file cannot be read: that is no reason to say nothing about the other ones.</summary>
-    private static int? TryMeasure(string path)
-    {
-        try { return Complexity.IsKnownFor(path) && !SourceFiles.IsLink(path) ? Complexity.Of(path, File.ReadAllText(path)) : null; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
-    }
+    private int? TryMeasure(string file) =>
+        Complexity.IsKnownFor(file) && SourceFiles.TryRead(_repoPath, file) is { } code ? Complexity.Of(file, code) : null;
 
     private IEnumerable<string> FilesIn(string folder) =>
         folder == "." ? _files : _files.Where(file => file.StartsWith(folder + "/", StringComparison.Ordinal));
@@ -185,7 +183,7 @@ internal sealed class FileInspector
     private bool HasKnownExtension(string path) =>
         Path.GetExtension(path) is { Length: > 0 } extension && _files.Any(file => Path.GetExtension(file) == extension);
 
-    private bool IsInGit(string file) => _files.Contains(file) && _exists(file); // unlike a submodule, which is a folder, or a deleted file
+    private bool IsInGit(string file) => _exists(file);
 
     private string FullPath(string file) => Path.Combine(_repoPath, file);
 }

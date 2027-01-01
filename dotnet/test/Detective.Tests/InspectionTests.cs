@@ -511,6 +511,23 @@ public class InspectionTests
         IEnumerable<string> Hotspots() => Engine(repo).Hotspots(new HotspotCriteria { MinScore = 0 }).Hotspots.Select(file => file.FileName).Order();
     }
 
+    /// <summary>Somebody can tell Git not to look at a file, for example to work with another version of it.</summary>
+    [Fact]
+    public void Does_not_measure_another_file_in_its_place()
+    {
+        if (OperatingSystem.IsWindows()) return; // only lets administrators create links
+        using var other = TempGitRepo.WithTwoProjects();
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Git("update-index", "--skip-worktree", "B/Two.cs", "B/B.csproj");
+        Directory.Delete(Path.Combine(repo.Path, "B"), recursive: true);
+        Directory.CreateSymbolicLink(Path.Combine(repo.Path, "B"), Path.Combine(other.Path, "B"));
+
+        Assert.Equal((1, null), Inspect(repo, "B/Two.cs").Select(file => (file.Commits, file.Complexity)).Single());
+        Assert.Equal(["A/One.cs"], Engine(repo).Hotspots(new HotspotCriteria { MinScore = 0 }).Hotspots.Select(file => file.FileName));
+        repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "A", "to": "B" }] }""");
+        Assert.True(Engine(repo).Check("HEAD").IsCodeIncomplete); // the rule is about code that nobody can analyze here
+    }
+
     /// <summary>On Linux, that happens when somebody unpacks an archive from Windows there.</summary>
     [Fact]
     public void A_name_can_hold_a_backslash()
@@ -524,8 +541,63 @@ public class InspectionTests
             [("A\\One.cs", 1), ("\\Root.cs", 1), ("New\\One.cs", 0), ("B/Two.cs", 1)],
             Inspect(repo, "A\\One.cs", "\\Root.cs", "./New\\One.cs", "B\\Two.cs").Select(file => (file.FileName, file.Commits!.Value)));
 
-        repo.Git("rm", "-q", "A\\\\One.cs"); // to Git, this is a pattern
-        Assert.Equal(("A\\One.cs", "It does not exist any more."), Inspect(repo, "A\\One.cs").Select(file => (file.FileName, file.Note)).Single());
+        repo.Git("rm", "-q", "*\\\\*"); // to Git, this is a pattern
+        Assert.Equal(
+            [("A/One.cs", null), ("\\Root.cs", "It does not exist any more.")], // the first one is also how Windows writes another file
+            Inspect(repo, "A\\One.cs", "\\Root.cs").Select(file => (file.FileName, file.Note)));
+    }
+
+    [Fact]
+    public void A_file_can_have_the_name_of_a_commit()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Change("Fix it", ("HEAD", "a file"), ("A/One.cs", "class One { int x; }"));
+        using var clone = repo.ShallowClone(2);
+        using var shallow = repo.ShallowClone(1);
+
+        foreach (var (each, commits) in new[] { (repo, 2), (clone, 2), (shallow, 1) })
+        {
+            Assert.Equal($"{commits}", Engine(each).CommitCount());
+            Assert.Equal(each == shallow ? 0 : 2, Inspect(each, "A/One.cs").Single().Commits);
+            Assert.Equal(1, Engine(each).TrendsOfAllFiles().Files.Count(file => file.FileName == "A/One.cs"));
+            Assert.Empty(Engine(each).Check("HEAD").MissingFiles);
+        }
+    }
+
+    /// <summary>They can still be there: generated code that is ignored by now, or what has become a repository of its own.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Only_suggests_files_that_are_still_in_git(bool isSubmodule)
+    {
+        using var library = new TempGitRepo();
+        library.Change("init", ("Two.cs", "class Two { int x; }"), ("B.csproj", "<Project />"));
+        using var repo = TempGitRepo.WithTwoProjects();
+        for (var i = 1; i <= 5; i++) repo.Change($"Fix {i}", ("A/One.cs", $"class One {{ int x{i}; }}"), ("B/Two.cs", $"class Two {{ int x{i}; }}"));
+        repo.Write("A/One.cs", "class One { int x; }");
+        Assert.Equal(["A/One.cs", "B/Two.cs", "A/One.cs", "B/Two.cs", "A/One.cs - B/Two.cs", "B/Two.cs"], Suggestions());
+
+        repo.Git("rm", "-r", "-q", "--cached", "B");
+        if (!isSubmodule) repo.Write(".gitignore", "B/");
+        else
+        {
+            Directory.Delete(Path.Combine(repo.Path, "B"), recursive: true);
+            repo.Git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", library.Path, "B");
+        }
+        repo.Commit("B is not ours any more");
+        repo.Write("A/One.cs", "class One { int y; }");
+
+        Assert.True(File.Exists(Path.Combine(repo.Path, "B/Two.cs")));
+        Assert.Equal(["A/One.cs", "A/One.cs"], Suggestions());
+
+        IEnumerable<string> Suggestions()
+        {
+            var engine = Engine(repo);
+            return engine.Hotspots(new HotspotCriteria { MinScore = 0 }).Hotspots.Select(file => file.FileName).Order()
+                .Concat(engine.BugfixHotspots().Select(file => file.FileName).Order())
+                .Concat(engine.HiddenCoupling().Select(pair => $"{pair.FileA} - {pair.FileB}"))
+                .Concat(engine.Check("HEAD").MissingFiles.Select(file => file.File)).ToList();
+        }
     }
 
     [Fact]
@@ -559,6 +631,11 @@ public class InspectionTests
         Assert.Equal("These are 3 files, 3 of them in 'A'. Ask about 2 at most.", Refusal("A"));
         Assert.Equal("These are 4 files, 3 of them in 'A'. Ask about 2 at most.", Refusal("B", "A"));
         Assert.Equal("These are 3 files. Ask about 2 at most.", Refusal("A/One.cs", "A/A.csproj", "B/B.csproj"));
+
+        // Git still has the file whose place somebody gave to a folder.
+        File.Delete(Path.Combine(repo.Path, "A/One.cs"));
+        repo.Write("A/One.cs/Part.cs", "class Part { }");
+        Assert.Equal(["A/One.cs/Part.cs"], Names("A/One.cs"));
 
         IEnumerable<string> Names(params string[] paths) => engine.Inspect(paths, 20).Files.Select(file => file.FileName);
         string Refusal(params string[] paths) => Assert.Throws<ArgumentException>(() => engine.Inspect(paths, 2)).Message;

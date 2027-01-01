@@ -41,18 +41,22 @@ public static class SourceFiles
             ShouldRecursePredicate = (ref FileSystemEntry e) => !IsIgnored(e.FileName),
         };
 
-    /// <summary>What a link leads to is not analyzed: it can be outside of the repository, or no file at all.</summary>
     public static bool IsLink(string path) => new FileInfo(path).LinkTarget != null;
 
-    /// <summary>
-    /// Whether one of the folders around a file is a link. Git does not look behind it, so the files of a folder that
-    /// somebody replaced by a link are gone, even if there are others of the same name now.
-    /// </summary>
-    public static bool IsBehindLink(string repoPath, string file)
+    /// <summary>Whether a file is really there. What a link leads to can be outside of the repository, or no file at all.</summary>
+    public static bool Exists(string repoPath, string file)
     {
         for (var end = file.IndexOf('/'); end >= 0; end = file.IndexOf('/', end + 1))
-            if (IsLink(Path.Combine(repoPath, file[..end]))) return true;
-        return false;
+            if (IsLink(Path.Combine(repoPath, file[..end]))) return false;
+        var path = Path.Combine(repoPath, file);
+        return File.Exists(path) && !IsLink(path);
+    }
+
+    /// <summary>The content of a file, or null if it is not there or nobody may read it.</summary>
+    public static string? TryRead(string repoPath, string file)
+    {
+        try { return Exists(repoPath, file) ? File.ReadAllText(Path.Combine(repoPath, file)) : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>True for folders that never hold source code of the repository itself.</summary>

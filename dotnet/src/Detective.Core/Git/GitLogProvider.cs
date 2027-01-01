@@ -53,7 +53,7 @@ public sealed class GitLogProvider
     public static bool IsShallow(string repoPath) =>
         ProcessRunner.Git(repoPath, ["rev-parse", "--is-shallow-repository"]).Trim() == "true";
 
-    public string CommitCount() => Git("rev-list", "--count", "HEAD").Trim();
+    public string CommitCount() => Git("rev-list", "--count", "HEAD", "--").Trim();
 
     /// <summary>True when there is no cached log or commits were added since it was written.</summary>
     public bool IsStale()
@@ -105,12 +105,12 @@ public sealed class GitLogProvider
 
         string Read(string[] commits, bool withFirst) => Git(
             ["-c", "log.showRoot=" + (withFirst ? "true" : "false"), "-c", "log.diffMerges=separate", // what -m shows is a setting, too
-            .. LogCommand, .. options, .. commits]);
+            .. LogCommand, .. options, .. commits, "--"]); // a file can be called HEAD as well
     }
 
     /// <summary>The commits without known predecessors, by whether they had some that this shallow clone lacks.</summary>
     private ILookup<bool, string> GetFirstCommits(string[] commits) =>
-        Git(["rev-list", "--encoding=UTF-8", "--max-parents=0", "--header", .. commits]) // shows them as they are stored, see IsCutOff
+        Git(["rev-list", "--encoding=none", "--max-parents=0", "--header", .. commits, "--"]) // shows them as they are stored, see IsCutOff
             .Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .ToLookup(NamesParents, commit => commit.Split('\n', 2)[0]);
 
@@ -132,7 +132,7 @@ public sealed class GitLogProvider
     public DateTimeOffset? GetDateOfCutOff()
     {
         if (!File.Exists(ShallowFile())) return null;
-        return Git("log", "--no-show-signature", "--max-parents=0", "--format=%H %cI")
+        return Git("log", "--no-show-signature", "--encoding=UTF-8", "--max-parents=0", "--format=%H %cI")
             .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Split(' '))
             .Select(commit => (Hash: commit[0], Date: (DateTimeOffset?)GitLogParser.ToDate(commit[1])))
             .OrderByDescending(commit => commit.Date)
@@ -167,6 +167,14 @@ public sealed class GitLogProvider
     /// <summary>All files of the repository: without ignored ones and submodules, but with new files.</summary>
     public HashSet<string> GetAllFiles() =>
         Git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The files that are gone although nobody told Git. Those of a folder that was replaced by a link are, too: Git does
+    /// not look behind it. Those that a sparse checkout leaves out are not.
+    /// </summary>
+    public HashSet<string> GetDeletedFiles() =>
+        Git("diff-files", "-z", "--name-only", "--diff-filter=D", "--ignore-submodules=dirty") // does not look for changes in them
             .Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>All files of the latest commit, wherever they are now.</summary>
