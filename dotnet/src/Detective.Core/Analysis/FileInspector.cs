@@ -97,7 +97,7 @@ internal sealed class FileInspector
     private string? Remark(string file, int commits) =>
         SourceFiles.IsLink(FullPath(file)) ? "It is a link. Ask about what it leads to."
         : !Exists(file) ?
-            IsInGit(file) ? "It is not in the working tree: this is a sparse checkout."
+            IsInGit(file) ? "Git still has it, but it cannot be read here: this may be a sparse checkout."
             : commits > 0 || _isCommitted(file) ? "It does not exist any more."
             : "It does not exist (yet)." + (HasKnownExtension(file) ? "" : " If it is going to be a folder, name the files that you will add to it.")
         : !_files.Contains(file) && IsEmptyFolder(FullPath(file)) ? "It is an empty folder. Name the files that you will add to it."

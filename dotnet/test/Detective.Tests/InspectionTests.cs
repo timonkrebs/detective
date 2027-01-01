@@ -600,6 +600,27 @@ public class InspectionTests
         }
     }
 
+    /// <summary>Whoever has a worktree for each branch often keeps them in a folder that is a bare repository itself.</summary>
+    [Fact]
+    public void A_bare_repository_has_a_history_but_no_files()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        for (var i = 1; i <= 5; i++) repo.Change($"Fix {i}", ("A/One.cs", $"class One {{ int x{i}; }}"), ("B/Two.cs", $"class Two {{ int x{i}; }}"));
+        repo.Git("config", "core.bare", "true");
+        repo.Git("worktree", "add", "-q", "-b", "other", "other");
+        Assert.Equal((2, 2, 1), Count(repo.Path)); // it was a usual one before
+
+        foreach (var folder in new[] { "A", "B" }) Directory.Delete(Path.Combine(repo.Path, folder), recursive: true);
+        Assert.Equal((0, 0, 0), Count(repo.Path));
+        Assert.Equal((2, 2, 1), Count(Path.Combine(repo.Path, "other")));
+
+        static (int, int, int) Count(string path)
+        {
+            var engine = new DetectiveEngine(new AnalysisOptions { Path = path });
+            return (engine.Hotspots(new HotspotCriteria { MinScore = 0 }).Hotspots.Count, engine.BugfixHotspots().Count, engine.HiddenCoupling().Count);
+        }
+    }
+
     [Fact]
     public void A_file_that_cannot_be_read_does_not_hide_the_others()
     {
@@ -691,10 +712,16 @@ public class InspectionTests
         var result = Engine(repo).Inspect(["A/One.cs"], 1);
         Assert.Equal("B/Two.cs", result.Companions.Single().FileName);
         var file = Inspect(repo, "B/Two.cs").Single();
-        Assert.Equal((6, 5, null, "It is not in the working tree: this is a sparse checkout."), (file.Commits, file.Fixes.Count, file.Complexity, file.Note));
+        const string note = "Git still has it, but it cannot be read here: this may be a sparse checkout.";
+        Assert.Equal((6, 5, null, note), (file.Commits, file.Fixes.Count, file.Complexity, file.Note));
 
         repo.Write("A/One.cs", "class One { }");
         Assert.Equal("B/Two.cs", Engine(repo).Check("HEAD").MissingFiles.Single().File);
+
+        // Git does not notice that this one is gone.
+        repo.Git("update-index", "--assume-unchanged", "A/A.csproj");
+        File.Delete(Path.Combine(repo.Path, "A/A.csproj"));
+        Assert.Equal(note, Inspect(repo, "A/A.csproj").Single().Note);
     }
 
     [Theory]

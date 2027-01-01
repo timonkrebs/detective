@@ -200,6 +200,7 @@ public sealed class DetectiveEngine
     {
         var config = Config;
         var changes = new BranchChanges(RepoPath, branch);
+        changes.Files.Remove(GitLogProvider.CacheFile); // the other analyses leave it there, and nobody is going to commit it
         var leftOut = config.Forbidden.Count > 0 ? FindCodeLeftOut(config) : [];
         var violations = FindViolations(config, changes, leftOut);
         var changedFiles = changes.Files.Values;
@@ -224,6 +225,7 @@ public sealed class DetectiveEngine
     /// </summary>
     private Func<string, bool> WhatExists()
     {
+        if (!_git.HasWorkTree()) return file => SourceFiles.Exists(RepoPath, file); // Git cannot tell what is in this folder
         var files = _git.GetAllFiles();
         files.ExceptWith(_git.GetDeletedFiles());
         return file =>
@@ -279,7 +281,7 @@ public sealed class DetectiveEngine
     {
         using var temp = new TempFolder();
         var folder = temp.PathOf("base");
-        changes.ExportBase(folder);
+        lock (temp) changes.ExportBase(folder);
 
         // Whoever renames a folder also has to change its rules. The old ones know the old name.
         var oldRules = ConfigService.TryRead(Path.Combine(folder, _options.ConfigPath))?.Forbidden;

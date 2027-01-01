@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace Detective.Tests;
 
@@ -8,6 +9,14 @@ public sealed class TempGitRepo : IDisposable
 {
     public string Path { get; }
 
+    /// <summary>Hooks, signatures or other settings of whoever runs the tests must not make them fail.</summary>
+    [ModuleInitializer]
+    internal static void IgnoreSettingsOfTheUser()
+    {
+        Environment.SetEnvironmentVariable("GIT_CONFIG_GLOBAL", "/dev/null"); // works on Windows, too, but only since Git 2.32
+        Environment.SetEnvironmentVariable("GIT_CONFIG_NOSYSTEM", "1");
+    }
+
     public TempGitRepo()
     {
         Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "det-test-" + Guid.NewGuid().ToString("N"));
@@ -15,8 +24,7 @@ public sealed class TempGitRepo : IDisposable
         Git("init", "-q");
         Git("config", "user.email", "test@example.com");
         Git("config", "user.name", "Test User");
-        Git("config", "commit.gpgsign", "false");
-        Git("config", "core.excludesFile", ""); // whoever uses Detective a lot may ignore .detective everywhere
+        Git("config", "core.excludesFile", ""); // or Git still reads ~/.config/git/ignore, where .detective can be
     }
 
     /// <summary>The projects A and B with one class each, in a single commit.</summary>
@@ -74,6 +82,25 @@ public sealed class TempGitRepo : IDisposable
         clone.Git("fetch", "-q", "--depth", $"{depth}", new Uri(Path).AbsoluteUri, "HEAD:shallow");
         clone.Git("checkout", "-q", "shallow");
         return clone;
+    }
+
+    /// <summary>A clone that fetches the contents of the files only when it needs them.</summary>
+    public TempGitRepo PartialClone()
+    {
+        Git("config", "uploadpack.allowFilter", "true");
+        Git("config", "uploadpack.allowAnySHA1InWant", "true");
+        var clone = new TempGitRepo();
+        clone.Git("remote", "add", "origin", new Uri(Path).AbsoluteUri);
+        clone.Git("fetch", "-q", "--filter=blob:none", "origin", "HEAD:partial");
+        clone.Git("checkout", "-q", "partial");
+        return clone;
+    }
+
+    /// <summary>Moves a file like an editor that does not tell Git.</summary>
+    public void Move(string file, string to)
+    {
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.Combine(Path, to))!);
+        File.Move(System.IO.Path.Combine(Path, file), System.IO.Path.Combine(Path, to));
     }
 
     /// <summary>Runs a git command and returns what it prints.</summary>

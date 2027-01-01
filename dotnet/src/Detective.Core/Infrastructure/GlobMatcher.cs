@@ -19,7 +19,8 @@ public sealed class GlobMatcher
 
     public GlobMatcher(IEnumerable<string> patterns, bool ignoreCase = false)
     {
-        var options = RegexOptions.Compiled | (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None);
+        var options = RegexOptions.Compiled | RegexOptions.Singleline // on Linux, a name can hold a line break
+            | (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None);
         _paths = new(ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var raw in patterns)
         {

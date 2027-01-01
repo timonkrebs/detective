@@ -17,6 +17,7 @@ public class CliTests
     [InlineData("--module", "--module needs a value")]
     [InlineData("--metric 1", "--metric must be one of McCabe, Length, not '1'")]
     [InlineData("--check --json", "--check needs a value")]
+    [InlineData("--check ", "--check needs a value")] // the variable with the branch is empty
     [InlineData("--mcp --limit-commits 5", "--limit-commits has no effect together with --mcp")]
     [InlineData("--check main --mcp", "--check has no effect together with --mcp")]
     [InlineData("--min-together 0", "--min-together needs a whole number from 1 on, not '0'")]
@@ -169,6 +170,7 @@ public class CliTests
     {
         using var repo = TempGitRepo.WithTwoProjects();
         Assert.Contains("(the configuration has no rules)", Run(repo.Path, "--check", "HEAD").Output);
+        Assert.Empty(repo.Git("status", "--short")); // a new configuration would be a change, too
 
         repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "A", "to": "B" }] }""");
         for (var i = 0; i < 5; i++)
@@ -203,6 +205,8 @@ public class CliTests
         Assert.Equal(0, exitCode);
         Assert.Contains("(older ones, which do not count: 1)", output);
         Assert.Empty(Directory.GetDirectories(temp, "detective-*")); // held the files before the change
+        (_, output, _) = RunIn(new() { ["TMPDIR"] = temp, ["TMP"] = temp }, repo.Path, "--check", "HEAD", "--json");
+        Assert.Contains("\"ChangedFiles\": 1,", output); // temp/.gitkeep, and nothing of its own
 
         // The files before the change need a place. Otherwise, a check also works where nobody can write, such as in a container.
         temp = Path.Combine(repo.Path, "B", "Two.cs"); // a file, because Windows would create a missing folder
@@ -218,6 +222,31 @@ public class CliTests
             using var result = JsonDocument.Parse(output);
             Assert.Equal((0, 2), (exitCode, result.RootElement.GetProperty("ChangedFiles").GetInt32())); // the configuration and temp/.gitkeep
         }
+    }
+
+    /// <summary>It can take a minute, and the files before the change would need a lot of space every time.</summary>
+    [Theory]
+    [InlineData("INT")] // Ctrl+C
+    [InlineData("TERM")]
+    public void A_check_that_is_stopped_leaves_nothing_behind(string signal)
+    {
+        if (OperatingSystem.IsWindows()) return; // has no such signals
+        using var repo = new TempGitRepo();
+        repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "!Data", "to": "Data" }] }""");
+        repo.Write("All.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        repo.Write("Data/Db.cs", "class Db { }");
+        for (var i = 0; i < 300; i++) repo.Write($"Code/Class{i}.cs", $"class Class{i} {{ Db db; }}");
+        repo.Commit("init");
+        var temp = Directory.CreateTempSubdirectory("det-test-");
+        try
+        {
+            using var process = Start(new() { ["TMPDIR"] = temp.FullName }, repo.Path, "--check", "HEAD");
+            while (!process.HasExited && !temp.GetDirectories("detective-*").Any(folder => Directory.Exists(Path.Combine(folder.FullName, "base")))) Thread.Sleep(1);
+            Process.Start("sh", ["-c", $"kill -{signal} {process.Id}"]).WaitForExit();
+            process.WaitForExit();
+            Assert.Empty(temp.GetFileSystemInfos("detective-*"));
+        }
+        finally { temp.Delete(recursive: true); }
     }
 
     [Fact]
@@ -278,6 +307,15 @@ public class CliTests
 
     private static (int ExitCode, string Output, string Error) RunIn(Dictionary<string, string?> environment, params string[] args)
     {
+        using var process = Start(environment, args);
+        var error = process.StandardError.ReadToEndAsync();
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return (process.ExitCode, output, error.Result);
+    }
+
+    private static Process Start(Dictionary<string, string?> environment, params string[] args)
+    {
         var start = new ProcessStartInfo("dotnet")
         {
             RedirectStandardOutput = true,
@@ -287,10 +325,6 @@ public class CliTests
         foreach (var arg in args) start.ArgumentList.Add(arg);
         start.Environment["GITHUB_ACTIONS"] = null; // the tests run there as well
         foreach (var (name, value) in environment) start.Environment[name] = value;
-        using var process = Process.Start(start)!;
-        var error = process.StandardError.ReadToEndAsync();
-        var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        return (process.ExitCode, output, error.Result);
+        return Process.Start(start)!;
     }
 }

@@ -89,8 +89,9 @@ partly a guess there.
 
 Config and git log cache live in `.detective/dotnet/` of the analyzed repository,
 next to those of the TypeScript version, so both can analyze a repository that
-holds Angular **and** .NET code. The first run creates `config.json` there and takes
-over the teams, aliases and log filters of an existing `.detective/config.json`.
+holds Angular **and** .NET code. The first analysis creates `config.json` there and takes
+over the teams, aliases and log filters of an existing `.detective/config.json`. Only the
+check of a pull request and the MCP server (see below) never write into the repository.
 
 By default, `.cs` files are analyzed and, if there is Angular code, `.ts` files. Others,
 such as templates (`**/*.html`), can be added to `filter.files` in the configuration and

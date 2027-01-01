@@ -12,7 +12,7 @@ namespace Detective.Core.Git;
 public sealed class GitLogProvider
 {
     // Not in .detective itself: the TypeScript version keeps a log in its own format there.
-    private const string CacheFile = ".detective/dotnet/log";
+    internal const string CacheFile = ".detective/dotnet/log";
 
     // With -z, Git prints file names as they are, and the old and the new one of renamed files.
     // Otherwise it escapes umlauts and joins both names in a way that cannot always be undone.
@@ -163,6 +163,9 @@ public sealed class GitLogProvider
     public string[] GetDifferentFiles(string commit, string other) =>
         Git("diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=a", commit, other)
             .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>False for a bare repository. Next to several worktrees of one, there can be a <c>.git</c> that leads to it.</summary>
+    public bool HasWorkTree() => Git("rev-parse", "--is-inside-work-tree").Trim() == "true";
 
     /// <summary>All files of the repository: without ignored ones and submodules, but with new files.</summary>
     public HashSet<string> GetAllFiles() =>

@@ -30,7 +30,7 @@ static async Task ServeAssistant(CliOptions options)
 
 static int Check(CliOptions options)
 {
-    var engine = new DetectiveEngine(new AnalysisOptions { Path = options.Path });
+    var engine = new DetectiveEngine(new AnalysisOptions { Path = options.Path, ReadOnly = true }); // a new file would be a change, too
     var result = engine.Check(options.Check, options.Limits);
 
     Console.Error.WriteLine($"Detective .NET — comparing {engine.RepoPath} with {result.Base[..7]} on {options.Check}");
@@ -114,7 +114,10 @@ internal sealed class CliOptions
                     o.Analysis = OneOf(args, ref i, "coupling", "change-coupling", "hidden-coupling", "hotspots", "bugfix-hotspots",
                         "team-alignment", "trend-analysis", "code", "all");
                     break;
-                case "--check" or "-c": o.Check = Value(args, ref i); break;
+                case "--check" or "-c":
+                    o.Check = Value(args, ref i);
+                    if (o.Check.Length == 0) throw new ArgumentException("--check needs a value"); // the variable of a script is empty
+                    break;
                 case "--mcp": o.Mcp = true; break;
                 case "--limit-commits": o.LimitCommits = Number(args, ref i, min: 0); break;
                 case "--limit-months": o.LimitMonths = Number(args, ref i, min: 0); break;

@@ -117,6 +117,7 @@ public class AnalyzerTests
         Assert.True(g.IsMatch("a/b/C.cs"));
         Assert.False(g.IsMatch("a/b/C.g.cs"));
         Assert.False(g.IsMatch("a/b/C.ts"));
+        Assert.True(g.IsMatch("a/line\nbreak/C.cs")); // Linux allows that
     }
 
     [Theory]
