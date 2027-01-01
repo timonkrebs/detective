@@ -43,11 +43,21 @@ internal sealed class BranchChanges
     public void ExportBase(string folder)
     {
         // With an index of its own, this neither touches the repository nor runs any hooks.
-        var index = ("GIT_INDEX_FILE", folder + ".index");
+        var index = ("GIT_INDEX_FILE", IndexOf(folder));
         var noLargeFiles = ("GIT_LFS_SKIP_SMUDGE", "1");
         ProcessRunner.Git(_repoPath, new[] { "read-tree", Base }, index);
         ProcessRunner.Git(_repoPath, new[] { "checkout-index", "--all", $"--prefix={PathUtils.ToPosix(folder)}/" }, index, noLargeFiles);
     }
+
+    /// <summary>Whoever has read the files of <see cref="ExportBase"/> may have missed those that somebody deleted meanwhile.</summary>
+    public void EnsureBaseIsComplete(string folder)
+    {
+        var index = IndexOf(folder); // without it, Git would not miss any file
+        if (!File.Exists(index) || ProcessRunner.Git(_repoPath, ["--work-tree", folder, "ls-files", "--deleted"], ("GIT_INDEX_FILE", index)) != "")
+            throw new InvalidOperationException($"Somebody, or a virus scanner, deleted files in {folder} during the check.");
+    }
+
+    private static string IndexOf(string folder) => folder + ".index";
 
     /// <summary>
     /// Git recognizes a renamed file by its content. The single line of an <c>index.ts</c> is not enough
@@ -133,7 +143,9 @@ internal sealed class BranchChanges
             var index = GitPath("index");
             if (File.Exists(index)) File.Copy(index, temp.PathOf("index"));
             var changes = ReadDiff(ProcessRunner.Git(_repoPath, [.. CompleteIndex, .. DiffToBase], ("GIT_INDEX_FILE", temp.PathOf("index"))));
-            return FindMovedFiles(changes, newFiles, temp);
+            changes = FindMovedFiles(changes, newFiles, temp);
+            temp.EnsureItStillExists(); // without the copy of the index, all files would seem to be deleted
+            return changes;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

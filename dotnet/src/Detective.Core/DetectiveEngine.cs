@@ -308,7 +308,7 @@ public sealed class DetectiveEngine
 
         // All files, because the filter may have changed, too. What was there before is not new.
         var violations = rules.FindViolations(BuildDeps(folder, new[] { "**/*.cs", "**/*.ts" }));
-        temp.EnsureItStillExists(); // or older violations would seem new
+        changes.EnsureBaseIsComplete(folder); // or older violations would seem new
         return violations;
     }
 

@@ -23,7 +23,7 @@ internal sealed class TempFolder : IDisposable
     public void EnsureItStillExists()
     {
         lock (this)
-            if (!Directory.Exists(_folder.FullName)) throw new IOException($"Somebody stopped Detective or deleted the folder {_folder.FullName}.");
+            if (!Directory.Exists(_folder.FullName)) throw new InvalidOperationException($"Somebody stopped Detective or deleted the folder {_folder.FullName}.");
     }
 
     /// <summary>
@@ -35,7 +35,8 @@ internal sealed class TempFolder : IDisposable
         lock (Existing)
         {
             _isStopped = true;
-            foreach (var folder in Existing) folder.Delete();
+            foreach (var folder in Existing)
+                for (var i = 0; i < 20 && !folder.Delete(); i++) Thread.Sleep(50); // Windows does not delete a file while somebody reads it
         }
     }
 
@@ -55,7 +56,8 @@ internal sealed class TempFolder : IDisposable
         lock (Existing) Existing.Remove(this); // not before: somebody can stop the program meanwhile, and it has to wait for this
     }
 
-    private void Delete()
+    /// <returns>Whether the folder is gone.</returns>
+    private bool Delete()
     {
         lock (this)
         {
@@ -65,6 +67,7 @@ internal sealed class TempFolder : IDisposable
                 _folder.Delete(recursive: true);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the system clears the folder */ }
+            return !Directory.Exists(_folder.FullName);
         }
     }
 

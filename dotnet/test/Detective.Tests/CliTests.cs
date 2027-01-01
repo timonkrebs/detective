@@ -292,6 +292,32 @@ public class CliTests
         finally { temp.Delete(recursive: true); }
     }
 
+    /// <summary>Such as if somebody cleans up. Old violations would seem new, or all files deleted.</summary>
+    [Theory]
+    [InlineData("smudge", "base/Code")] // while Git writes the files before the change
+    [InlineData("smudge", "base.index")] // which knows all of them
+    [InlineData("clean", "")] // while Git looks for changes
+    public void A_check_gives_no_result_if_somebody_deletes_its_files(string filter, string files)
+    {
+        if (OperatingSystem.IsWindows()) return; // has no shell for the script
+        using var repo = WithViolations(2);
+        repo.Move("Code/file0.ts", "Code/moved.ts");
+        repo.Write("Data/db.ts", "export class Db { x = 1; }");
+        repo.Write(".git/info/attributes", "Data/* filter=cleanup");
+        var temp = Directory.CreateTempSubdirectory("det-test-");
+        try
+        {
+            Assert.Equal(0, Check().ExitCode);
+            repo.Git("config", "filter.cleanup." + filter, $"rm -r '{temp}'/detective-*/{files}; cat");
+            var (exitCode, _, error) = Check();
+            Assert.StartsWith("error: Somebody", error);
+            Assert.Equal(1, exitCode);
+        }
+        finally { temp.Delete(recursive: true); }
+
+        (int ExitCode, string, string Error) Check() => RunIn(new() { ["TMPDIR"] = temp.FullName }, repo.Path, "--check", "HEAD");
+    }
+
     private static TempGitRepo WithViolations(int count)
     {
         var repo = new TempGitRepo();
