@@ -23,11 +23,11 @@ internal sealed class BranchChanges
 
         var newFiles = ListFiles("--others", "--exclude-standard");
         var status = new Dictionary<string, char>();
-        foreach (var (letter, file, now) in FindChanges(newFiles)) (status[file], Files[file]) = (letter, now);
+        foreach (var (letter, file, now, _) in FindChanges(newFiles)) (status[file], Files[file]) = (letter, now);
         // Git writes a folder as it has known it from the start, even if it is "app" and not "App" by now. To Linux, these are two.
         foreach (var file in newFiles.Except(Files.Values, OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase))
             if (Files.TryAdd(file, file)) status[file] = 'A';
-        FollowFolders(status);
+        FollowFolders(status, newFiles);
     }
 
     /// <summary>The last commit that both branches have in common.</summary>
@@ -51,21 +51,50 @@ internal sealed class BranchChanges
 
     /// <summary>
     /// Git recognizes a renamed file by its content. The single line of an <c>index.ts</c> is not enough
-    /// for that when it changes as well, but the file moves along with the others in its folder.
+    /// for that when it changes as well, but the file moves along with others in its folder. And if the one
+    /// of another folder has the same content, Git takes either of them.
     /// </summary>
     /// <param name="status">What happened to each file, see <see cref="Change"/>.</param>
-    private void FollowFolders(Dictionary<string, char> status)
+    /// <param name="newFiles">Those that Git does not know yet.</param>
+    private void FollowFolders(Dictionary<string, char> status, HashSet<string> newFiles)
     {
+        // Most files of a folder can be in one place now, and some in another.
         var moved = Files.SelectMany(file => MovedFolders(file.Key, file.Value)).GroupBy(folder => folder.From, folder => folder.To)
-            .ToDictionary(folders => folders.Key, folders => folders.GroupBy(to => to).MaxBy(group => group.Count())!.Key);
-        foreach (var file in status.Keys.Where(file => status[file] == 'D'))
+            .ToDictionary(folders => folders.Key, folders => folders.GroupBy(to => to).OrderByDescending(to => to.Count()).Select(to => to.Key).ToList());
+        var renamed = status.Where(file => file.Value == 'R').Select(file => Files[file.Key]).ToHashSet();
+        foreach (var (file, letter) in status.Where(file => file.Value is 'D' or 'R').ToList())
         {
+            var found = Files[file];
             var now = FoldersAround(file).Where(moved.ContainsKey)
-                .Select(from => PathUtils.Normalize(moved[from] + "/" + file[(from == "." ? 0 : from.Length)..]))
-                .FirstOrDefault(name => status.GetValueOrDefault(name) is 'A' or 'M'); // and not another file that stayed the same
+                .SelectMany(from => moved[from].Select((to, place) => (Place: place, Name: PathUtils.Normalize(to + "/" + file[(from == "." ? 0 : from.Length)..]))))
+                .OrderBy(to => to.Place).Select(to => to.Name) // first where most files of each folder are
+                .TakeWhile(name => name != found).FirstOrDefault(IsBetter);
             if (now == null) continue;
-            if (status[now] == 'A') Files.Remove(now); // it is the deleted one and not a new one
+            if (status.GetValueOrDefault(now) == 'A') Files.Remove(now); // it is the old one and not a new one
             Files[file] = now;
+            if (letter == 'R' && !Files.ContainsValue(found)) (Files[found], status[found]) = (found, 'A');
+
+            bool IsBetter(string name)
+            {
+                var hasNoOldName = status.GetValueOrDefault(name) is 'A' or 'M';
+                if (!hasNoOldName && !renamed.Contains(name)) return false; // another file that stayed the same, or none
+                return letter == 'D' || HaveSameContent(name, found)
+                    || hasNoOldName && newFiles.Contains(found) && !newFiles.Contains(name); // somebody kept a copy of the old one
+            }
+        }
+    }
+
+    private bool HaveSameContent(string file, string other)
+    {
+        try
+        {
+            var (one, two) = (new FileInfo(Path.Combine(_repoPath, file)), new FileInfo(Path.Combine(_repoPath, other)));
+            if (one.LinkTarget is { } target) return target == two.LinkTarget; // and not the files they lead to
+            return one.Length == two.Length && File.ReadAllBytes(one.FullName).AsSpan().SequenceEqual(File.ReadAllBytes(two.FullName));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 
@@ -96,7 +125,7 @@ internal sealed class BranchChanges
     /// It notes the answer in its index and locks that for a moment, in which nobody could commit. Hence the copy.
     /// Without a place for one, Git can still do that, or it leaves it out if nobody can write there either.
     /// </summary>
-    private List<Change> FindChanges(List<string> newFiles)
+    private List<Change> FindChanges(HashSet<string> newFiles)
     {
         try
         {
@@ -113,17 +142,16 @@ internal sealed class BranchChanges
     }
 
     /// <summary>
-    /// If somebody moves a file without telling Git, it says that the file was deleted. For such files, it looks once more,
-    /// and this time it also sees the new ones. Only those with the same ending: the others can be large, or have a filter
-    /// that stores them somewhere, such as that of Git LFS.
+    /// If somebody moves a file without telling Git, it says that the file was deleted, or that it became another new one that
+    /// is similar. For such files, it looks once more, and this time it also sees the new ones. Only those with the same
+    /// ending: the others can be large, or have a filter that stores them somewhere, such as that of Git LFS.
     /// </summary>
-    private List<Change> FindMovedFiles(List<Change> changes, List<string> newFiles, TempFolder temp)
+    private List<Change> FindMovedFiles(List<Change> changes, HashSet<string> newFiles, TempFolder temp)
     {
-        // If Git still has the old name of a renamed file, nobody told it. It took another new file that is similar for the new one.
-        var inGit = ListFiles("--cached").ToHashSet();
-        var lost = changes.Where(change => change.Status == 'D' || change.Status == 'R' && inGit.Contains(change.File))
-            .Select(change => change.File).ToHashSet();
-        var patterns = lost.Select(file => Path.GetExtension(file)).Intersect(newFiles.Select(file => Path.GetExtension(file)))
+        // Git adds nothing at all if one of the patterns fits no file, and folders such as .github are left out here.
+        var endings = newFiles.Where(file => !file.Split('/')[..^1].Any(folder => folder.StartsWith('.'))).Select(file => Path.GetExtension(file));
+        var patterns = changes.Where(change => change.Status == 'D' || change.Status == 'R' && change.Similarity < 100)
+            .Select(change => Path.GetExtension(change.File)).Intersect(endings)
             .Where(ending => ending.Length > 1 && ending[1..].All(char.IsLetterOrDigit)).Select(ending => "*" + ending).ToList();
         if (patterns.Count == 0) return changes;
 
@@ -135,21 +163,49 @@ internal sealed class BranchChanges
         var (code, diff, _) = ProcessRunner.Run([.. CompleteIndex, .. DiffToBase], _repoPath, index, ("GIT_ALTERNATE_OBJECT_DIRECTORIES", temp.PathOf("")));
         if (code != 0) return changes;
 
-        // What Git knew before stays as it is. A copy of the old file can be more similar than the new one.
-        var known = changes.Where(change => change.Status == 'R' && !lost.Contains(change.File)).ToList();
-        var (from, to) = (known.Select(change => change.File).ToHashSet(), known.Select(change => change.Now).ToHashSet());
-        var found = ReadDiff(diff).FindAll(change => !from.Contains(change.File) && !to.Contains(change.Now));
-        return [.. known, .. found, .. lost.Except(found.Select(change => change.File)).Select(file => new Change('D', file, file))];
+        // Two files of the last commit are not the same one, no matter how similar they are.
+        var committed = Git("ls-tree", "-r", "-z", "--name-only", "HEAD").Split('\0').ToHashSet();
+        var known = changes.Where(change => change.Status == 'R' && !(committed.Contains(change.File) && committed.Contains(change.Now)));
+        return WithoutCopies(ReadDiff(diff), known.ToDictionary(change => change.File), newFiles);
     }
 
-    /// <summary>Nobody needs the numbers of lines, but for them, Git gets the contents all at once if it has to fetch them first.</summary>
-    private string[] DiffToBase => ["diff", "-z", "--find-renames", "--raw", "--numstat", "--ignore-submodules=dirty", Base, "--"];
+    /// <summary>
+    /// Git now also sees the files that it does not know. Somebody may have kept one of them as a copy of the old or the new
+    /// file. Then the old file seems to have become that copy, the new one seems to have been another old file, and so on.
+    /// For all of these, the first answer was right.
+    /// </summary>
+    /// <param name="known">The renamed files of the first answer.</param>
+    private static List<Change> WithoutCopies(List<Change> changes, Dictionary<string, Change> known, HashSet<string> newFiles)
+    {
+        var renamed = changes.Where(change => change.Status == 'R').ToDictionary(change => change.Now);
+        foreach (var file in newFiles)
+        {
+            if (!renamed.TryGetValue(file, out var change) || !known.TryGetValue(change.File, out var before)) continue;
+            if (change.Similarity != 100 && change.Similarity != before.Similarity) continue; // not a copy, but where the file went
+            do renamed.Remove(change.Now);
+            while (known.TryGetValue(change.File, out before) && renamed.TryGetValue(before.Now, out change));
+        }
+
+        // This also keeps what Git only found before: if there are too many new files, it looks for those with the same content only.
+        var old = renamed.Values.Select(change => change.File).ToHashSet();
+        foreach (var change in known.Values)
+            if (!old.Contains(change.File) && renamed.TryAdd(change.Now, change)) old.Add(change.File);
+        return [.. renamed.Values, .. changes.Select(change => change.Status == 'R' ? new('D', change.File, change.File) : change)
+            .Where(change => !old.Contains(change.File) && !renamed.ContainsKey(change.File))];
+    }
+
+    /// <summary>
+    /// Nobody needs the numbers of lines, but for them, Git gets the contents all at once if it has to fetch them first.
+    /// A file that only has a new date is no change, whatever the settings of Git say.
+    /// </summary>
+    private string[] DiffToBase =>
+        ["-c", "diff.autoRefreshIndex=true", "diff", "-z", "--find-renames", "--raw", "--numstat", "--ignore-submodules=dirty", Base, "--"];
 
     /// <summary>
     /// What happened to a file, as a letter: it was added, deleted, modified or renamed, or it became a link (type).
-    /// Then the name it had before, and the current one.
+    /// Then the name it had before, the current one, and for a renamed file how much of it stayed the same, in percent.
     /// </summary>
-    private readonly record struct Change(char Status, string File, string Now);
+    private readonly record struct Change(char Status, string File, string Now, int Similarity = 0);
 
     private static List<Change> ReadDiff(string diff)
     {
@@ -157,18 +213,18 @@ internal sealed class BranchChanges
         using var fields = diff.Split('\0').AsEnumerable().GetEnumerator();
         while (fields.MoveNext() && fields.Current.StartsWith(':')) // the numbers of lines come last
         {
-            var status = fields.Current[fields.Current.LastIndexOf(' ') + 1];
+            var status = fields.Current[(fields.Current.LastIndexOf(' ') + 1)..]; // such as R087
             fields.MoveNext();
             var file = fields.Current;
-            if (status == 'R') fields.MoveNext(); // only then, there are two names
-            changes.Add(new(status, file, fields.Current));
+            if (status[0] == 'R') fields.MoveNext(); // only then, there are two names
+            changes.Add(new(status[0], file, fields.Current, status[0] == 'R' ? int.Parse(status.AsSpan(1)) : 0));
         }
         return changes;
     }
 
     /// <summary>With a slash at the end, another repository in this one is meant.</summary>
-    private List<string> ListFiles(params string[] options) =>
-        Git(["ls-files", "-z", .. options]).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(file => file.TrimEnd('/')).ToList();
+    private HashSet<string> ListFiles(params string[] options) =>
+        Git(["ls-files", "-z", .. options]).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(file => file.TrimEnd('/')).ToHashSet();
 
     private string FindBase(string target)
     {

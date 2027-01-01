@@ -612,7 +612,11 @@ public class InspectionTests
 
         foreach (var folder in new[] { "A", "B" }) Directory.Delete(Path.Combine(repo.Path, folder), recursive: true);
         Assert.Equal((0, 0, 0), Count(repo.Path));
+        var error = Assert.Throws<InvalidOperationException>(() => Engine(repo).Check("HEAD")).Message;
+        Assert.EndsWith("is a bare repository without any files. Start Detective in one of its worktrees, which 'git worktree list' shows.", error);
+
         Assert.Equal((2, 2, 1), Count(Path.Combine(repo.Path, "other")));
+        Assert.Equal(1, new DetectiveEngine(new AnalysisOptions { Path = Path.Combine(repo.Path, "other") }).Check("HEAD").ChangedFiles); // the configuration
 
         static (int, int, int) Count(string path)
         {

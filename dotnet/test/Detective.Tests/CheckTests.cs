@@ -336,10 +336,13 @@ public class CheckTests
         Assert.Equal((0, 0), Count("HEAD"));
         Assert.Equal((4, 1), Count("HEAD~1"));
 
+        foreach (var file in new[] { "build.log", ".gitignore" }) repo.Move(file, "A/" + file);
+        Assert.Equal((1, 1), Count("HEAD"));
+
         if (!OperatingSystem.IsLinux()) return; // the others would take these for the same file
         repo.Write("A/One.cs", "class One { int y; }");
         repo.Write("A/ONE.cs", "class Another { }");
-        Assert.Equal((2, 0), Count("HEAD"));
+        Assert.Equal((3, 1), Count("HEAD"));
 
         (int Changed, int Unchecked) Count(string branch)
         {
@@ -378,9 +381,10 @@ public class CheckTests
     /// <summary>The closest folder that helps tells where <c>Api/Web/Index.cs</c> went.</summary>
     [Theory]
     [InlineData("Api/Web/One > Server/Web/One, Api/Web/Two > Server/Web/Two, Api/Web/Three > Shared/Three")]
+    [InlineData("Api/Web/One > Shared/One, Api/Web/Two > Site/Two, Api/Web/Three > Shared/Three", "Site")]
     [InlineData("Api/Web/One > Server/Web/One, Api/Data/Two > Model/Data/Two, Api/Data/Three > Model/Data/Three")]
     [InlineData("Api/Web/One > Shared/One, Api/Data/Two > Server/Data/Two")]
-    public void Not_every_file_moves_along_with_its_folder(string moves)
+    public void Not_every_file_moves_along_with_its_folder(string moves, string folder = "Server/Web")
     {
         using var repo = WithRule();
         var files = moves.Split(", ").Select(move => move.Split(" > ")).ToList();
@@ -389,13 +393,101 @@ public class CheckTests
         repo.Commit("init");
 
         foreach (var file in files) repo.Move($"{file[0]}.cs", $"{file[1]}.cs");
-        repo.Move("Api/Web/Index.cs", "Server/Web/Index.cs");
-        repo.Write("Server/Web/Index.cs", "class Index { Db other; }");
+        repo.Move("Api/Web/Index.cs", $"{folder}/Index.cs");
+        repo.Write($"{folder}/Index.cs", "class Index { Db other; }");
         repo.Git("add", "-A");
 
         var result = ReadOnly(repo).Check("HEAD");
-        Assert.Equal("Server/Web/Index.cs", Assert.Single(result.OldViolations).File);
+        Assert.Equal($"{folder}/Index.cs", Assert.Single(result.OldViolations).File);
         Assert.Equal(files.Count + 1, result.ChangedFiles);
+    }
+
+    /// <summary>The closest folder tells more than one further up, unless only a few of its files went there.</summary>
+    [Theory]
+    [InlineData("Web/One > Site/One, Data/Two > Server/Data/Two", "Site", "Server/Web")]
+    [InlineData("Web/One > Site/One, Web/Two > Site/Two, Web/Three > Shared/Three, Data/Four > Server/Data/Four", "Server/Web", "Shared")]
+    public void One_folder_tells_more_than_another_where_a_file_went(string moves, string folder, string other)
+    {
+        using var repo = WithRule();
+        var files = moves.Split(", ").Select(move => move.Split(" > ")).ToList();
+        foreach (var file in files) repo.Write($"Api/{file[0]}.cs", $"class {Path.GetFileName(file[0])}\n{{\n    // This text stays the same.\n}}\n");
+        repo.Write("Api/Web/Index.cs", "class Index { Db db; }");
+        repo.Commit("init");
+
+        foreach (var file in files) repo.Move($"Api/{file[0]}.cs", $"{file[1]}.cs");
+        File.Delete(Path.Combine(repo.Path, "Api/Web/Index.cs"));
+        foreach (var place in new[] { folder, other }) repo.Write($"{place}/Index.cs", "class Index { Db other; }");
+
+        var result = ReadOnly(repo).Check("HEAD");
+        Assert.Equal($"{folder}/Index.cs", Assert.Single(result.OldViolations).File);
+        Assert.Equal($"{other}/Index.cs", Assert.Single(result.NewViolations).File);
+        Assert.Equal(files.Count + 2, result.ChangedFiles);
+    }
+
+    [Fact]
+    public void Two_files_become_one_if_their_folders_do()
+    {
+        using var repo = WithRule();
+        repo.Write("Data/Log.cs", "class Log { }");
+        foreach (var (folder, name, used) in new[] { ("Web", "One", "Db"), ("Jobs", "Two", "Log") })
+        {
+            repo.Write($"Api/{folder}/{name}.cs", $"class {name}\n{{\n    // This text stays the same.\n}}\n");
+            repo.Write($"Api/{folder}/Index.cs", $"class {folder} {{ {used} {folder}; }}");
+        }
+        repo.Commit("init");
+
+        repo.Move("Api/Web/One.cs", "Site/One.cs");
+        repo.Move("Api/Jobs/Two.cs", "Site/Two.cs");
+        foreach (var folder in new[] { "Web", "Jobs" }) File.Delete(Path.Combine(repo.Path, "Api", folder, "Index.cs"));
+        repo.Write("Site/Index.cs", "class Index { Db db; Log log; }");
+
+        var result = ReadOnly(repo).Check("HEAD");
+        Assert.Empty(result.NewViolations);
+        Assert.Equal(["Data/Db.cs", "Data/Log.cs"], result.OldViolations.Select(violation => violation.UsedFile).Order());
+        Assert.Equal(4, result.ChangedFiles);
+    }
+
+    /// <summary>Like the <c>index.ts</c> of each feature in an Angular application. Git takes any of them, and only the other files tell which.</summary>
+    [Theory]
+    [InlineData("features/orders > , features/users > admin/users")]
+    [InlineData("features/orders > admin/orders, features/users > admin/users")]
+    [InlineData("features/orders > admin/people, features/users > admin/members")]
+    [InlineData(" > admin/orders, features/users > admin/users")]
+    public void A_file_with_the_same_content_as_others_moves_along_with_its_folder(string moves)
+    {
+        using var repo = new TempGitRepo();
+        repo.Write(".detective/dotnet/config.json", """{ "filter": { "files": ["**/*.ts"] }, "forbidden": [{ "from": "shell", "to": "features" }, { "from": "shell", "to": "admin" }] }""");
+        foreach (var folder in new[] { "features/orders", "features/users" }) WriteFeature(folder);
+        foreach (var file in new[] { "features/app.ts", "admin/app.ts" }) repo.Write(file, ""); // so that both rules always have an effect
+        repo.Write("shell/shell.ts", "import { Page } from '../features/users';\nnew Page();\n");
+        repo.Commit("init");
+
+        var users = "";
+        foreach (var move in moves.Split(", ").Select(move => move.Split(" > ")))
+        {
+            users = move[1];
+            if (move[0] == "") WriteFeature(move[1]);
+            else if (move[1] == "") Directory.Delete(Path.Combine(repo.Path, move[0]), recursive: true);
+            else foreach (var name in new[] { "index", "link", "page", "list", "edit" }) repo.Move($"{move[0]}/{name}.ts", $"{move[1]}/{name}.ts");
+        }
+        repo.Write("shell/shell.ts", $"import {{ Page }} from '../{users}';\nnew Page();\n");
+
+        foreach (var known in new[] { "shell", users, "." }) // Git knows none of the new files, those of one folder, or all
+        {
+            repo.Git("add", "-u");
+            repo.Git("add", known);
+            var result = ReadOnly(repo).Check("HEAD");
+            Assert.Empty(result.NewViolations);
+            Assert.Equal([$"{users}/index.ts", $"{users}/page.ts"], result.OldViolations.Select(violation => violation.UsedFile).Order());
+            Assert.Equal(11, result.ChangedFiles);
+        }
+
+        void WriteFeature(string folder)
+        {
+            repo.Write($"{folder}/index.ts", "export * from './page';\n");
+            File.CreateSymbolicLink(Path.Combine(repo.Path, folder, "link.ts"), "nowhere.ts");
+            foreach (var name in new[] { "Page", "List", "Edit" }) repo.Write($"{folder}/{name.ToLower()}.ts", $"export class {name} {{\n  // This is the one of {folder}.\n  title = '{folder}';\n}}\n");
+        }
     }
 
     [Fact]
@@ -415,29 +507,105 @@ public class CheckTests
         Assert.Equal(3, result.ChangedFiles);
     }
 
-    /// <summary>It can be more similar to the old file than the new one, which has changed since.</summary>
+    /// <summary>It can be more similar to the old file than the new one, which has changed since. Then that one could have been another file before.</summary>
     [Theory]
-    [InlineData("New/One.cs.bak", false)]
-    [InlineData(".history/One.cs", false)]
-    [InlineData("Backup/One.cs", true)]
-    public void A_copy_does_not_take_the_place_of_a_moved_file(string copy, bool withGit)
+    [InlineData("New/First.cs.bak")]
+    [InlineData(".history/One.cs")]
+    [InlineData("Old - Copy/One.cs", "-A")]
+    [InlineData("Old - Copy/One.cs", "New")] // Git knows the new file, and not that the old one is gone
+    [InlineData("New/First - Copy.cs", "-A", true)]
+    public void A_copy_does_not_take_the_place_of_a_moved_file(string copy, string known = "", bool isOfNewFile = false)
     {
         using var repo = WithRule();
         const string old = "class One\n{\n    // This text about one\n    // stays the same.\n    Db db;\n}\n";
         repo.Write("Old/One.cs", old);
-        repo.Write("Old/Two.cs", old.Replace("class One", "class Two")); // could have become the new one just as well
+        repo.Write("Old/Two.cs", old.Replace("class One", "class Two").Replace("Db db;", "int x;"));
+        repo.Commit("init");
+
+        repo.Move("Old/One.cs", "New/First.cs");
+        repo.Write("New/First.cs", old.Replace("class One", "class First"));
+        if (known != "") repo.Git("add", known);
+        repo.Write(copy, isOfNewFile ? old.Replace("class One", "class First") : old);
+        File.Delete(Path.Combine(repo.Path, "Old/Two.cs"));
+        LooksRight("HEAD");
+
+        if (known != "-A") return;
+        repo.Git("commit", "-q", "-m", "move the first one");
+        LooksRight("HEAD~1");
+
+        void LooksRight(string branch)
+        {
+            var result = ReadOnly(repo).Check(branch);
+            Assert.Equal("New/First.cs", Assert.Single(result.OldViolations).File);
+            Assert.Equal(known != "" ? [copy] : [], result.NewViolations.Select(violation => violation.File));
+            Assert.Equal(3, result.ChangedFiles);
+        }
+    }
+
+    /// <summary>With a copy of the old one next to it, the new file could also have been the deleted one. That one was allowed to use the database.</summary>
+    [Fact]
+    public void A_deleted_file_is_no_excuse_for_a_moved_one()
+    {
+        using var repo = WithRule();
+        const string old = "class One\n{\n    // This text about one\n    // stays the same.\n    int x;\n}\n";
+        repo.Write("Old/One.cs", old);
+        repo.Write("Old/Two.cs", old.Replace("class One", "class Two").Replace("int x;", "Db db;"));
         repo.Commit("init");
 
         repo.Move("Old/One.cs", "New/One.cs");
-        repo.Write("New/One.cs", old.Replace("class One", "class First"));
-        if (withGit) repo.Git("add", "-A");
-        repo.Write(copy, old);
-        File.Delete(Path.Combine(repo.Path, "Old/Two.cs")); // Git does not know yet where this one went
+        repo.Write("New/One.cs", old.Replace("int x;", "int x;\n    Db db;"));
+        repo.Git("add", "New");
+        repo.Write("Old - Copy/One.cs", old);
+        File.Delete(Path.Combine(repo.Path, "Old/Two.cs"));
+
+        Assert.Equal("New/One.cs", Assert.Single(ReadOnly(repo).Check("HEAD").NewViolations).File);
+    }
+
+    /// <summary>Git does not recognize the new one. Then the copy is the most similar one, until somebody tells that the folder has moved.</summary>
+    [Fact]
+    public void A_copy_does_not_take_the_place_of_a_file_that_moved_along_with_its_folder()
+    {
+        using var repo = WithRule();
+        foreach (var name in new[] { "One", "Two" }) repo.Write($"Old/{name}.cs", $"class {name}\n{{\n    // This text stays the same.\n}}\n");
+        repo.Write("Old/Index.cs", "class Index { Db db; }");
+        repo.Commit("init");
+
+        repo.Git("mv", "Old", "New");
+        repo.Write("New/Index.cs", "class Index { Db other; }");
+        repo.Git("add", "-A");
+        repo.Write("Backup/Index.cs", "class Index { Db db; }");
 
         var result = ReadOnly(repo).Check("HEAD");
-        Assert.Equal("New/One.cs", Assert.Single(result.OldViolations).File);
-        Assert.Equal(withGit ? [copy] : [], result.NewViolations.Select(violation => violation.File));
-        Assert.Equal(3, result.ChangedFiles);
+        Assert.Equal("New/Index.cs", Assert.Single(result.OldViolations).File);
+        Assert.Equal("Backup/Index.cs", Assert.Single(result.NewViolations).File);
+        Assert.Equal(4, result.ChangedFiles);
+    }
+
+    [Theory]
+    [InlineData(false)] // the one that has its name now is new, and Git knows neither of them yet
+    [InlineData(true)] // or it comes from a third folder, and somebody told Git
+    public void A_file_can_go_somewhere_else_than_its_folder(bool isReplaced)
+    {
+        using var repo = WithRule();
+        foreach (var name in new[] { "One", "Two" }) repo.Write($"Old/{name}.cs", $"class {name}\n{{\n    // This text stays the same.\n}}\n");
+        repo.Write("Old/Index.cs", "class Index\n{\n    // This is the one that uses the tables\n    // It is in the old folder.\n    Db db;\n}\n");
+        repo.Write("Other/Index.cs", "class Other\n{\n    // This one does not know the database.\n    // It is in another folder.\n}\n");
+        repo.Commit("init");
+
+        foreach (var name in new[] { "One", "Two" }) repo.Move($"Old/{name}.cs", $"New/{name}.cs");
+        repo.Move("Old/Index.cs", "Web/Index.cs");
+        repo.Write("New/Index.cs", "class Other\n{\n    // This one does not know the database.\n    // It is in another folder.\n    Db db;\n}\n"); // as long as the old one
+        if (isReplaced)
+        {
+            File.Delete(Path.Combine(repo.Path, "Other/Index.cs"));
+            repo.Git("add", "-u");
+            repo.Git("add", "New");
+        }
+
+        var result = ReadOnly(repo).Check("HEAD");
+        Assert.Equal("Web/Index.cs", Assert.Single(result.OldViolations).File);
+        Assert.Equal("New/Index.cs", Assert.Single(result.NewViolations).File);
+        Assert.Equal(4, result.ChangedFiles);
     }
 
     [Fact]
@@ -454,7 +622,37 @@ public class CheckTests
         Assert.Equal("Shop/Quotes.cs", Assert.Single(result.NewViolations).File);
         Assert.Equal(2, result.ChangedFiles);
 
+        // The same in a single commit, for which somebody has forgotten a file.
+        repo.Git("reset", "-q", "--soft", "HEAD~1");
+        repo.Write("Archive/Orders.cs", Access("Orders") + "// and more\n");
+        repo.Git("add", "-u");
+        result = ReadOnly(repo).Check("HEAD");
+        Assert.Equal("Archive/Orders.cs", Assert.Single(result.OldViolations).File);
+        Assert.Equal("Shop/Quotes.cs", Assert.Single(result.NewViolations).File);
+        Assert.Equal(2, result.ChangedFiles);
+
         static string Access(string name) => $"class {name}\n{{\n    // Everything that the shop knows\n    // about them is in here.\n    Db db;\n}}\n";
+    }
+
+    /// <summary>Then, Git only looks for files with the same content. For this test, two are too many.</summary>
+    [Fact]
+    public void Many_new_files_do_not_hide_where_a_file_went()
+    {
+        using var repo = WithRule();
+        const string old = "class One\n{\n    // This text about one\n    // stays the same.\n    Db db;\n}\n";
+        repo.Write("Old/One.cs", old);
+        repo.Commit("init");
+        repo.Git("config", "diff.renameLimit", "1");
+
+        repo.Move("Old/One.cs", "New/First.cs");
+        repo.Write("New/First.cs", old.Replace("class One", "class First"));
+        repo.Git("add", "-A");
+        repo.Write("New/Second.cs", "class Second { }");
+
+        var result = ReadOnly(repo).Check("HEAD");
+        Assert.Equal("New/First.cs", Assert.Single(result.OldViolations).File);
+        Assert.Empty(result.NewViolations);
+        Assert.Equal(2, result.ChangedFiles);
     }
 
     /// <summary>A filter can store what it reads somewhere, like that of Git LFS, or it is not installed.</summary>
@@ -465,6 +663,8 @@ public class CheckTests
         repo.Write("A/One.cs", "class One { Db db; }");
         repo.Write("A/Two.cs", "class Two { }");
         repo.Write("B/Three.cs", "class Three { }");
+        repo.Write("LICENSE", "a license");
+        repo.Write("notes.md", "some notes");
         repo.Write("old.png", "a picture");
         File.SetLastWriteTimeUtc(Path.Combine(repo.Path, "old.png"), DateTime.UtcNow.AddMinutes(-5)); // certainly the same as in Git
         repo.Change("init", (".gitattributes", "*.png filter=large"));
@@ -474,23 +674,26 @@ public class CheckTests
         repo.Move("A/One.cs", "C/One.cs");
         repo.Write("Data/Db.cs", "class Db { int x; }");
         repo.Write("new.png", "another picture");
+        repo.Move("LICENSE", "COPYING"); // has no ending, and looking at all files would be too much
+        repo.Git("rm", "-q", "notes.md");
+        repo.Write(".plans/notes.md", "some notes"); // such a folder is left out, so there is nothing to look at for this ending
 
         var result = ReadOnly(repo).Check("HEAD");
         Assert.Equal("C/One.cs", Assert.Single(result.OldViolations).File);
-        Assert.Equal(3, result.ChangedFiles);
+        Assert.Equal(7, result.ChangedFiles);
 
         // Git reads it if it may be the old one. When that fails, there is still a result, but nobody knows where the class has gone.
         File.Delete(Path.Combine(repo.Path, "old.png"));
         result = ReadOnly(repo).Check("HEAD");
         Assert.Equal("C/One.cs", Assert.Single(result.NewViolations).File);
-        Assert.Equal(5, result.ChangedFiles);
+        Assert.Equal(9, result.ChangedFiles);
 
         // Unless Git knows where its folder is now.
         repo.Move("C/One.cs", "B/One.cs");
         repo.Git("mv", "A/Two.cs", "B/Two.cs");
         result = ReadOnly(repo).Check("HEAD");
         Assert.Equal("B/One.cs", Assert.Single(result.OldViolations).File);
-        Assert.Equal(5, result.ChangedFiles);
+        Assert.Equal(9, result.ChangedFiles);
     }
 
     /// <summary>If it does not have the contents of the files, Git asks for all of them at once, and for none that do not exist.</summary>
@@ -508,7 +711,7 @@ public class CheckTests
         var script = Path.Combine(repo.Path, ".git/upload-pack");
         repo.Write(".git/upload-pack", "#!/bin/sh\necho connected >> \"$0.log\"\nexec git upload-pack \"$@\"\n");
         File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-        repo.Git("config", "remote.origin.uploadpack", script);
+        repo.Git("config", "remote.origin.uploadpack", ".git/upload-pack"); // the whole path could have spaces
 
         Assert.Equal(3, ReadOnly(repo).Check("HEAD~1").OldViolations.Count);
         Assert.Single(File.ReadAllLines(script + ".log"));
@@ -530,9 +733,11 @@ public class CheckTests
         new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).BugfixHotspots(); // leaves the log of Git for the next analysis
         Assert.Contains(".detective/dotnet/log", repo.Git("status", "--short", "--untracked-files=all"));
         repo.Write("Library/A/One.cs", "class One { int x; }");
+        repo.Git("config", "submodule.Library.ignore", "none");
         Assert.Equal(0, ReadOnly(repo).Check("HEAD").ChangedFiles);
 
         repo.Git("-C", "Library", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-a", "-m", "change");
+        repo.Git("config", "submodule.Library.ignore", "all"); // keeps it out of 'git diff', but not out of a pull request
         Assert.Equal(1, ReadOnly(repo).Check("HEAD").ChangedFiles);
     }
 
@@ -592,6 +797,7 @@ public class CheckTests
     {
         using var repo = WithRule();
         if (!isNewSetting) repo.Git("config", "core.splitIndex", splitIndex);
+        repo.Git("config", "diff.autoRefreshIndex", "false"); // then every file with a new date counts as changed for Git
         repo.Write("A/One.cs", "class One { Db db; }");
         repo.Write("A/Zero.cs", "class Zero { }");
         repo.Commit("init");

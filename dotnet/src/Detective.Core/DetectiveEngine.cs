@@ -188,6 +188,14 @@ public sealed class DetectiveEngine
     public string? NoteOnHistory() => _git.GetDateOfCutOff() is not { } date ? null
         : $"This clone is shallow: it lacks changes up to {TrendResult.ToDay(date)}. 'git fetch --unshallow' gets them.";
 
+    /// <summary>For those who ask about files: a bare repository only has a history.</summary>
+    public void EnsureWorkTree()
+    {
+        if (!_git.HasWorkTree())
+            throw new InvalidOperationException(
+                $"To Git, '{RepoPath}' is a bare repository without any files. Start Detective in one of its worktrees, which 'git worktree list' shows.");
+    }
+
     /// <summary>False if the configuration covers no file: then most analyses have nothing to say, which is no good news.</summary>
     /// <param name="folder">With a slash at the end; empty for the whole repository.</param>
     public bool HasCode(string folder = "") => CoveredFiles().Any(file => file.StartsWith(folder, StringComparison.Ordinal));
@@ -208,6 +216,7 @@ public sealed class DetectiveEngine
     /// <param name="limits">How much of the history shows which files change together.</param>
     public CheckResult Check(string branch, Limits? limits = null)
     {
+        EnsureWorkTree();
         var config = Config;
         var changes = new BranchChanges(RepoPath, branch);
         changes.Files.Remove(GitLogProvider.CacheFile); // the other analyses leave it there, and nobody is going to commit it

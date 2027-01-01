@@ -9,10 +9,15 @@ public sealed class TempGitRepo : IDisposable
 {
     public string Path { get; }
 
-    /// <summary>Hooks, signatures or other settings of whoever runs the tests must not make them fail.</summary>
+    /// <summary>
+    /// Hooks, signatures or other settings of whoever runs the tests must not make them fail. If a hook runs them, the
+    /// variables of Git even lead to the repository of this code, and the tests would write into that one.
+    /// </summary>
     [ModuleInitializer]
     internal static void IgnoreSettingsOfTheUser()
     {
+        foreach (var name in Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(name => name.StartsWith("GIT_")))
+            Environment.SetEnvironmentVariable(name, null);
         Environment.SetEnvironmentVariable("GIT_CONFIG_GLOBAL", "/dev/null"); // works on Windows, too, but only since Git 2.32
         Environment.SetEnvironmentVariable("GIT_CONFIG_NOSYSTEM", "1");
     }

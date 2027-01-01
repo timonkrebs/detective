@@ -219,6 +219,7 @@ internal sealed class DetectiveTools(Func<DetectiveEngine> findEngine)
     private DetectiveEngine Engine()
     {
         var engine = findEngine();
+        engine.EnsureWorkTree();
         engine.Refresh();
         return engine;
     }

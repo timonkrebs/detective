@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Detective.Core;
 using Detective.Core.Model;
@@ -102,7 +103,8 @@ public class McpTests : IClassFixture<WebApplicationFactory<Program>>
         repo.Write("A/A.csproj", """<Project><ItemGroup><ProjectReference Include="..\B\B.csproj" /></ItemGroup></Project>""");
         repo.Change("configure", (".detective/dotnet/config.json", """{ "forbidden": [{ "from": "A", "to": "B" }] }"""));
         await using var client = await Start(repo);
-        var folder = JsonSerializer.Serialize(new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).RepoPath);
+        var folder = JsonSerializer.Serialize(new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).RepoPath,
+            new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }); // there can be an umlaut in it
         var commit = Hash(repo, 0);
 
         Assert.Equal(
@@ -512,11 +514,19 @@ public class McpTests : IClassFixture<WebApplicationFactory<Program>>
             await using var client = await Start(folder.FullName);
             Assert.EndsWith($"{folder.Name}' is not a git repository.", await Error(client, "hotspots")); // on a Mac, a link leads to it
 
-            using (var git = Process.Start(new ProcessStartInfo("git", "init -q") { WorkingDirectory = folder.FullName })!) git.WaitForExit();
+            Git("init -q");
             File.WriteAllText(Path.Combine(folder.FullName, "One.cs"), "class One { }");
             Assert.Contains("git log failed", await Error(client, "hotspots")); // now it is one, but it has no commits
+            Git("config core.bare true");
+            Assert.Contains("is a bare repository without any files. Start Detective in one of its worktrees", await Error(client, "hotspots"));
         }
         finally { folder.Delete(recursive: true); }
+
+        void Git(string args)
+        {
+            using var git = Process.Start(new ProcessStartInfo("git", args) { WorkingDirectory = folder.FullName })!;
+            git.WaitForExit();
+        }
     }
 
     /// <summary>It runs for as long as its client does, and a process may only have so many files open.</summary>
