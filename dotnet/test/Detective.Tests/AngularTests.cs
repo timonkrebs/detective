@@ -209,6 +209,45 @@ public class AngularTests
     }
 
     [Fact]
+    public void A_name_can_hold_a_backslash()
+    {
+        if (OperatingSystem.IsWindows()) return; // there, it separates folders
+        using var repo = new TempGitRepo();
+        repo.Write("package.json", Package);
+        repo.Write("src/app/orders/order.ts", "export class Order { }");
+        repo.Write("\\main.ts", "import { Order } from './src/app/orders/order'; import './missing';");
+
+        var coupling = new DetectiveEngine(new AnalysisOptions { Path = repo.Path }).Coupling();
+
+        Assert.Equal(new[] { ".", "src/app/orders" }, coupling.Dimensions);
+        Assert.Equal(new CouplingPair(".", "src/app/orders", 1), Assert.Single(coupling.Pairs()));
+    }
+
+    [Theory]
+    [InlineData("order.html")]
+    [InlineData("order.htm")]
+    [InlineData("order.svg")]
+    public void Notices_that_a_template_has_changed(string template)
+    {
+        using var repo = new TempGitRepo();
+        repo.Write("package.json", Package);
+        repo.Write("src/app/orders/order.ts", $"@Component({{ templateUrl: './{template}' }}) export class Order {{ }}");
+        repo.Write("src/app/orders/" + template, "");
+        repo.Write("src/app/users/user.ts", "@Component({ selector: 'app-user', template: '' }) export class User { }");
+        repo.Write("src/app/app.module.ts", """
+            import { Order } from './orders/order'; import { User } from './users/user';
+            @NgModule({ declarations: [Order, User] }) export class AppModule { }
+            """);
+        var engine = new DetectiveEngine(new AnalysisOptions { Path = repo.Path });
+        Assert.DoesNotContain(engine.Coupling().Pairs(), pair => pair.ModuleA == "src/app/orders");
+
+        repo.Write("src/app/orders/" + template, "<app-user />");
+        engine.Refresh();
+
+        Assert.Equal("src/app/users", engine.Coupling().Pairs().Single(pair => pair.ModuleA == "src/app/orders").ModuleB);
+    }
+
+    [Fact]
     public void The_folder_tree_offers_an_application_in_the_root()
     {
         using var repo = new TempGitRepo();

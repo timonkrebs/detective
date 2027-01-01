@@ -62,8 +62,9 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
         Assert.Empty((await Get("bugfix-hotspots", repo.Path, "&minFixes=1&module=B")).EnumerateArray());
 
         var hotspot = Assert.Single((await Get("bugfix-hotspots", repo.Path, "&minFixes=1")).EnumerateArray());
+        var commit = repo.Git("rev-parse", "HEAD").Trim();
         Assert.Equal(
-            """{"fileName":"A/One.cs","commits":2,"fixes":[{"date":"2025-01-31T12:00:00+01:00","message":"Fix \"next\""}],"percent":50}""",
+            $$"""{"fileName":"A/One.cs","commits":2,"fixes":[{"date":"2025-01-31T12:00:00+01:00","commit":"{{commit}}","message":"Fix \"next\""}],"percent":50}""",
             hotspot.GetRawText());
 
         hotspot = Assert.Single((await Get("bugfix-hotspots", repo.Path, "&minFixes=1&limitCommits=1")).EnumerateArray());
@@ -78,7 +79,18 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
     {
         using var repo = TempGitRepo.WithTwoProjects();
 
-        Assert.Equal("""{"commits":"1","hiddenCoupling":true,"bugfixHotspots":true,"xRay":false}""", (await Get("status", repo.Path)).GetRawText());
+        Assert.Equal(
+            """{"commits":"1","hiddenCoupling":true,"bugfixHotspots":true,"xRay":false,"note":null}""", (await Get("status", repo.Path)).GetRawText());
+    }
+
+    [Fact]
+    public async Task The_status_says_that_a_shallow_clone_lacks_earlier_changes()
+    {
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Change("change", ("A/One.cs", "class One { int x; }"));
+        using var clone = repo.ShallowClone(1);
+
+        Assert.StartsWith("This clone is shallow", (await Get("status", clone.Path)).GetProperty("note").GetString());
     }
 
     [Fact]

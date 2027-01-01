@@ -265,6 +265,18 @@ public class EngineViewModelTests
     }
 
     [Fact]
+    public async Task ViewModel_says_that_a_shallow_clone_lacks_earlier_changes()
+    {
+        using var repo = BuildSampleRepo();
+        using var clone = repo.ShallowClone(1);
+        var vm = new DetectiveViewModel { RepoPathInput = clone.Path };
+
+        await vm.AnalyzeAsync();
+
+        Assert.StartsWith("Done — 2 modules, 0 hotspots. This clone is shallow: it lacks changes up to ", vm.Status);
+    }
+
+    [Fact]
     public async Task ViewModel_reports_failures_and_recovers_from_them()
     {
         using var good = BuildSampleRepo();

@@ -68,7 +68,7 @@ public sealed record HiddenCoupling(string FileA, string FileB, int Together, in
 
 /// <summary>A commit that fixed a bug.</summary>
 /// <param name="Message">The subject of the commit.</param>
-public sealed record Bugfix(DateTimeOffset Date, string Message);
+public sealed record Bugfix(DateTimeOffset Date, string Commit, string Message);
 
 /// <summary>A file in which bugs were fixed again and again.</summary>
 /// <param name="Commits">All commits that changed the file.</param>
@@ -126,6 +126,67 @@ public sealed class TrendResult
     public static string ToDay(DateTimeOffset date) => date.LocalDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
 
+// ---- What is worth knowing about a file before changing it -----------------
+
+public sealed record CommitInfo(string Hash, DateTimeOffset Date, string Message);
+
+/// <summary>A file that often changed along with one of those somebody asks about.</summary>
+/// <param name="With">That one; if there are several, the one with the strongest signs that both belong together.</param>
+/// <param name="Together">Commits that changed both files.</param>
+/// <param name="Commits">
+/// The latest commits that changed <paramref name="With"/>, since the other file was added. Those that changed very
+/// many files do not count.
+/// </param>
+/// <param name="Latest">The latest commit that changed both files.</param>
+/// <param name="Strength">
+/// The share of <paramref name="Together"/> in <paramref name="Commits"/>, from 0 to 1. Commits of many files count
+/// less, and a share of only a few commits is rated lower than the same one of many.
+/// </param>
+public sealed record Companion(string FileName, string With, int Together, int Commits, CommitInfo Latest, double Strength);
+
+/// <summary>An earlier commit that changed some of the files somebody asks about.</summary>
+/// <param name="Common">How many of these files it changed. A new file counts if it added a similar one.</param>
+/// <param name="AlsoAdded">What else it added and is still there. What has most to do with these files comes first.</param>
+/// <param name="AlsoChanged">The same for what else it changed.</param>
+public sealed record RelatedCommit(CommitInfo Commit, int Common, List<string> AlsoAdded, List<string> AlsoChanged);
+
+public sealed class FileReport
+{
+    /// <summary>Relative to the root of the repository, or as it was asked for if it is not clear which file that is.</summary>
+    public string FileName { get; set; } = string.Empty;
+    /// <summary>Why something about the file is not known; null if everything is.</summary>
+    public string? Note { get; set; }
+    /// <summary>Null when the file is in none.</summary>
+    public string? Module { get; set; }
+    /// <summary>Commits that changed the file; null when it is not in git.</summary>
+    public int? Commits { get; set; }
+    /// <summary>Those of them that changed so many files that they say nothing about this one and others.</summary>
+    public int LargeCommits { get; set; }
+    /// <summary>The date of the latest commit that changed the file.</summary>
+    public DateTimeOffset? LastChange { get; set; }
+    /// <summary>The latest first.</summary>
+    public List<Bugfix> Fixes { get; set; } = new();
+    /// <summary>What it is like in the working tree; null for a language without analysis.</summary>
+    public int? Complexity { get; set; }
+    /// <summary>Null when it did not change in the considered commits.</summary>
+    public FileTrend? Trend { get; set; }
+    /// <summary>Rules because of which it must not use some other files.</summary>
+    public List<DependencyRule> Rules { get; set; } = new();
+}
+
+public sealed class InspectionResult
+{
+    public List<FileReport> Files { get; set; } = new();
+    /// <summary>Why something about several of the files is not known; null if everything is.</summary>
+    public string? Note { get; set; }
+    /// <summary>Other files that may have to change, too: those with the strongest signs come first.</summary>
+    public List<Companion> Companions { get; set; } = new();
+    /// <summary>Commits that may have been about something similar: the one that changed most of the files comes first.</summary>
+    public List<RelatedCommit> RelatedCommits { get; set; } = new();
+    /// <summary>The commits the trends are about; null without any file that is analyzed.</summary>
+    public TrendResult? Trends { get; set; }
+}
+
 // ---- Check of a change, such as a pull request -----------------------------
 
 /// <summary>A file that nearly always changes along with a changed one, but not this time.</summary>
@@ -144,14 +205,24 @@ public sealed class CheckResult
 {
     /// <summary>The commit the changes are compared with.</summary>
     public string Base { get; set; } = string.Empty;
-    /// <summary>True for a shallow clone: then only a part of the earlier changes is known.</summary>
+    /// <summary>How many files are different, also those that are new and not in git yet.</summary>
+    public int ChangedFiles { get; set; }
+    /// <summary>Those of them that the configuration does not cover, so the check knows nothing about them.</summary>
+    public int UncheckedFiles { get; set; }
+    /// <summary>True if a shallow clone lacks earlier commits of the current branch.</summary>
     public bool IsHistoryIncomplete { get; set; }
+    /// <summary>True if there are rules, but a sparse checkout leaves out code.</summary>
+    public bool IsCodeIncomplete { get; set; }
     public List<MissingFile> MissingFiles { get; set; } = new();
     /// <summary>How many rules the dependencies had to follow.</summary>
     public int Rules { get; set; }
     public List<ForbiddenDependency> NewViolations { get; set; } = new();
     /// <summary>Those that were there before the change.</summary>
     public List<ForbiddenDependency> OldViolations { get; set; } = new();
+
+    /// <summary>What the rules could not find; null if nothing stood in their way.</summary>
+    public string? NoteOnCode() => !IsCodeIncomplete ? null
+        : "This is a sparse checkout: forbidden dependencies on files that it leaves out are not found.";
 }
 
 // ---- Hotspots --------------------------------------------------------------

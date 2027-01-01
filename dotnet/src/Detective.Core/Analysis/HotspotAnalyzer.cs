@@ -13,8 +13,14 @@ namespace Detective.Core.Analysis;
 public sealed class HotspotAnalyzer
 {
     private readonly string _repoPath;
+    private readonly Func<string, bool> _exists;
 
-    public HotspotAnalyzer(string repoPath) => _repoPath = repoPath;
+    /// <param name="exists">Tells whether a file is still there.</param>
+    public HotspotAnalyzer(string repoPath, Func<string, bool> exists)
+    {
+        _repoPath = repoPath;
+        _exists = exists;
+    }
 
     private sealed class Hotspot
     {
@@ -101,57 +107,58 @@ public sealed class HotspotAnalyzer
     private Dictionary<string, Hotspot> AnalyzeLogs(string log, Config config, HotspotCriteria criteria, Limits limits)
     {
         var hotspots = new Dictionary<string, Hotspot>();
-        var inModule = ModuleFilter(criteria.Module, config.Scopes);
+        // Without a module, the files outside of all modules count here as well.
+        var inModule = string.IsNullOrEmpty(criteria.Module) ? _ => true : ModuleFilter(criteria.Module, config.Scopes);
         var parseOptions = new ParseOptions { Limits = limits, Filter = config.Filter };
 
         GitLogParser.Parse(log, entry =>
         {
-            foreach (var change in entry.Body)
+            // Two files of a commit are the same one if the second took over the name of the first later on.
+            foreach (var changes in entry.Body.Where(change => inModule(change.Path)).GroupBy(change => change.Path))
             {
-                if (!inModule(change.Path)) continue;
-
-                if (!hotspots.TryGetValue(change.Path, out var hotspot))
+                if (!hotspots.TryGetValue(changes.Key, out var hotspot))
                 {
-                    hotspot = new Hotspot { Complexity = CalcComplexity(change, criteria) };
-                    hotspots[change.Path] = hotspot;
+                    hotspot = new Hotspot { Complexity = CalcComplexity(changes.Key, criteria) };
+                    hotspots[changes.Key] = hotspot;
                 }
 
                 hotspot.Commits++;
-                hotspot.ChangedLines += change.LinesAdded + change.LinesRemoved;
+                hotspot.ChangedLines += changes.Sum(change => change.LinesAdded + change.LinesRemoved);
             }
         }, parseOptions);
 
         return hotspots;
     }
 
-    /// <summary>Selects the files of a module; any other folder can be given as well.</summary>
+    /// <summary>
+    /// Selects the files of a module, or without one those of all modules. Any other folder can be given as well: then
+    /// all files in it count, whatever module they are in. For the folder of a module, <c>/**</c> at the end does this.
+    /// </summary>
     internal static Func<string, bool> ModuleFilter(string module, List<string> scopes)
     {
-        if (string.IsNullOrEmpty(module)) return _ => true;
-
-        var folder = PathUtils.NormalizeFolder(PathUtils.ToPosix(module));
-        var index = scopes.FindIndex(scope => PathUtils.NormalizeFolder(scope) == folder);
-        if (index < 0) return file => file.StartsWith(folder, StringComparison.Ordinal);
-
         var modules = new ModuleMap(scopes);
-        return file => modules.IndexOf(file) == index;
+        if (string.IsNullOrEmpty(module)) return file => modules.IndexOf(file) >= 0;
+
+        module = PathUtils.ToPosix(module);
+        var withModulesInside = module.EndsWith("/**", StringComparison.Ordinal);
+        var folder = PathUtils.NormalizeFolder(withModulesInside ? module[..^3] : module);
+        var index = withModulesInside ? -1 : scopes.FindIndex(scope => PathUtils.NormalizeFolder(scope) == folder);
+        return index < 0 ? file => file.StartsWith(folder, StringComparison.Ordinal) : file => modules.IndexOf(file) == index;
     }
 
-    private int CalcComplexity(LogBodyEntry change, HotspotCriteria criteria)
+    private int CalcComplexity(string file, HotspotCriteria criteria)
     {
-        var filePath = Path.Combine(_repoPath, change.Path.Replace('/', Path.DirectorySeparatorChar));
-        // Not in the working tree (e.g. since-deleted file) -> complexity unknown.
-        if (!File.Exists(filePath)) return -1;
+        // Not in the working tree (e.g. since-deleted file), unreadable or locked -> complexity unknown.
+        if (!_exists(file) || SourceFiles.TryRead(_repoPath, file) is not { } sourceCode) return -1;
         try
         {
-            var sourceCode = File.ReadAllText(filePath);
             return criteria.Metric == ComplexityMetric.Length
                 ? CSharpComplexityAnalyzer.CountLines(sourceCode)
-                : Complexity.Of(filePath, sourceCode);
+                : Complexity.Of(file, sourceCode);
         }
         catch
         {
-            // Unreadable/locked file or parse failure must not abort the whole analysis.
+            // A parse failure must not abort the whole analysis.
             // The -1 sentinel yields score -1 in FindHotspotFiles, so it is excluded
             // from any positive-threshold hotspot list rather than scored misleadingly.
             return -1;

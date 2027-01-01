@@ -14,6 +14,12 @@ public sealed class AnalysisOptions
     /// <summary>When set, author names are replaced by a rotating set of demo users.</summary>
     public bool DemoMode { get; set; }
 
+    /// <summary>
+    /// When set, the analyses leave no files in the repository, neither a configuration nor the cache of the
+    /// git log. What is there already is used.
+    /// </summary>
+    public bool ReadOnly { get; set; }
+
     public string ResolvedPath => string.IsNullOrWhiteSpace(Path)
         ? Directory.GetCurrentDirectory()
         : System.IO.Path.GetFullPath(Path);

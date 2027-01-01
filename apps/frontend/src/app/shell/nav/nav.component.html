@@ -85,6 +85,10 @@
       </button>
     </mat-toolbar>
 
+    @if (note()) {
+    <p class="note">{{ note() }}</p>
+    }
+
     <div class="container">
       <router-outlet></router-outlet>
     </div>

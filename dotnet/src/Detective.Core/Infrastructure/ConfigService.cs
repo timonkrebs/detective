@@ -27,13 +27,15 @@ public static class ConfigService
     // Requests load the config in parallel, while another one may be saving it.
     private static readonly object FileAccess = new();
 
-    public static Config LoadOrCreate(string repoPath, string configPath)
+    /// <param name="create">Whether to write the default configuration into the file if it is missing.</param>
+    public static Config Load(string repoPath, string configPath, bool create = true)
     {
         string json;
         lock (FileAccess)
         {
             if (!File.Exists(configPath))
             {
+                if (!create) return CreateDefault(repoPath);
                 try { Save(CreateDefault(repoPath), configPath); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException && File.Exists(configPath))
                 {

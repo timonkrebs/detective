@@ -4,3 +4,9 @@
   min-height: 64px;
   flex-wrap: wrap;
 }
+
+.note {
+  margin: 0;
+  padding: 8px 16px;
+  background: #fff3e0;
+}

@@ -13,8 +13,7 @@ internal static class BlobReader
     public static IEnumerable<(string Blob, byte[] Content)> Read(string repoPath, IReadOnlyCollection<string> blobs)
     {
         if (blobs.Count == 0) yield break;
-        var psi = ProcessRunner.StartInfo("git", ["cat-file", "--batch", "--buffer"], repoPath);
-        psi.RedirectStandardInput = true;
+        var psi = ProcessRunner.StartInfo(["cat-file", "--batch", "--buffer"], repoPath);
         using var git = Process.Start(psi)!;
         try
         {
@@ -39,6 +38,7 @@ internal static class BlobReader
         finally
         {
             if (!git.HasExited) git.Kill(); // whoever canceled the analysis does not wait for the rest
+            git.StandardError.Dispose(); // the process does not do that, see ProcessRunner
         }
     }
 

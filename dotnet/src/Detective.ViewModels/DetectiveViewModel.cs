@@ -383,7 +383,8 @@ public sealed class DetectiveViewModel : ObservableObject
     /// <summary>Asks every memo for its result; only those whose inputs changed run again.</summary>
     private async Task ShowResultsAsync()
     {
-        if ((await _engine.Get()).Error is { } error)
+        var (engine, error) = await _engine.Get();
+        if (engine == null)
         {
             Hotspots = new();
             BugfixHotspots = new();
@@ -393,7 +394,7 @@ public sealed class DetectiveViewModel : ObservableObject
             Code = new();
             Coupling = new();
             HiddenCoupling = new();
-            Status = error;
+            Status = error!;
             return;
         }
 
@@ -417,8 +418,9 @@ public sealed class DetectiveViewModel : ObservableObject
         HiddenCoupling = await ResultOf("Hidden Coupling", _hiddenCoupling);
         Trends = await ResultOf("Trend Analysis", _trends);
 
+        var note = await Task.Run(engine.NoteOnHistory);
         Status = failures.Count == 0
-            ? $"Done — {Modules.Count} modules, {Hotspots.Hotspots.Count} hotspots."
+            ? $"Done — {Modules.Count} modules, {Hotspots.Hotspots.Count} hotspots." + (note == null ? "" : " " + note)
             : string.Join(" ", failures.GroupBy(f => f.Error, f => f.Tab)
                 .Select(tabs => $"{string.Join(", ", tabs)} failed: {tabs.Key}"));
     }

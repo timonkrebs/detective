@@ -15,18 +15,19 @@ public sealed class DependencyRules
         _rules = rules.Select(rule => (rule, new FolderPattern(rule.From), new FolderPattern(rule.To))).ToList();
 
     /// <summary>A rule that never applies, for example because of a typo, would go unnoticed.</summary>
-    public void EnsureTheyApplyTo(ICollection<string> files)
+    /// <param name="source">The file with the rules, for whoever has to correct them.</param>
+    public void EnsureTheyApplyTo(ICollection<string> files, string source)
     {
         foreach (var (rule, from, to) in _rules)
         {
             foreach (var (name, folder) in new[] { (rule.From, from), (rule.To, to) })
                 if (files.All(file => folder.Around(file) == null))
-                    throw new InvalidDataException($"The rule '{rule}' has no effect: no analyzed file is in '{name}'.");
+                    throw new InvalidDataException($"The rule '{rule}' in {source} has no effect: no analyzed file is in '{name}'.");
             if (from.IsRepository && to.IsRepository)
-                throw new InvalidDataException($"The rule '{rule}' has no effect: one side must name a folder.");
+                throw new InvalidDataException($"The rule '{rule}' in {source} has no effect: one side must name a folder.");
             if (!files.GroupBy(Path.GetExtension, StringComparer.OrdinalIgnoreCase)
                     .Any(language => language.Any(file => from.Around(file) != null) && language.Any(file => to.Around(file) != null)))
-                throw new InvalidDataException($"The rule '{rule}' has no effect: nothing connects the languages of the two sides.");
+                throw new InvalidDataException($"The rule '{rule}' in {source} has no effect: nothing connects the languages of the two sides.");
         }
     }
 
@@ -37,6 +38,16 @@ public sealed class DependencyRules
          let rule = _rules.Find(rule => IsForbidden(file, used, rule.From.Around(file), rule.To.Around(used))).Rule
          where rule != null
          select new ForbiddenDependency(file, used, rule)).ToList();
+
+    /// <summary>The rules because of which a file must not use some of the others.</summary>
+    public List<DependencyRule> AppliedTo(string file, IReadOnlyCollection<string> others) =>
+        (from rule in _rules
+         let folder = rule.From.Around(file)
+         where folder != null && others.Any(other => IsForbidden(file, other, folder, rule.To.Around(other)))
+         select rule.Rule).ToList();
+
+    /// <summary>Whether a file is itself in what a rule forbids to use. The rule does not mean the others in its folder then.</summary>
+    public static bool IsAboutOwnFolder(DependencyRule rule, string file) => new FolderPattern(rule.To).Around(file) != null;
 
     /// <summary>
     /// What is in the same folder may always use each other. That is the smaller one if the rule keeps

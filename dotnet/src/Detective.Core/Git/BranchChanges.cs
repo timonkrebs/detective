@@ -8,80 +8,193 @@ namespace Detective.Core.Git;
 /// </summary>
 internal sealed class BranchChanges
 {
+    /// <summary>For commands that change a copy of the index: if it is split, Git writes a part of it into the repository.</summary>
+    private static readonly string[] CompleteIndex = ["-c", "core.splitIndex=false"];
+
     private readonly string _repoPath;
+    private readonly bool _isShallow;
 
     /// <param name="target">A branch, or any other name git has for a commit.</param>
     public BranchChanges(string repoPath, string target)
     {
         _repoPath = repoPath;
-        IsShallow = Git("rev-parse", "--is-shallow-repository").Trim() == "true";
+        _isShallow = GitLogProvider.IsShallow(repoPath);
         Base = FindBase(target);
-        foreach (var file in GitLogParser.ParseDiff(Git("diff", "-z", "--find-renames", "--numstat", Base)))
-            Files[file.OldPath ?? file.Path] = file.Path;
-        FollowFolders();
-    }
 
-    /// <summary>True when the clone does not hold the whole history.</summary>
-    public bool IsShallow { get; }
+        var newFiles = ListFiles("--others", "--exclude-standard");
+        var changes = FindChanges(newFiles);
+        var status = new Dictionary<string, char>();
+        foreach (var change in changes.Where(change => change.Status != 'C')) (status[change.File], Files[change.File]) = (change.Status, change.Now);
+        // Git writes a folder as it has known it from the start, even if it is "app" and not "App" by now. To Linux, these are two.
+        foreach (var file in newFiles.Except(Files.Values, OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase))
+            if (Files.TryAdd(file, file)) status[file] = 'A';
+        if (changes.Any(change => change.Status is 'D' or 'R'))
+            new MovedFolders(changes, newFiles, Files, status, FindCommonContents(), HaveSameContent).Follow();
+    }
 
     /// <summary>The last commit that both branches have in common.</summary>
     public string Base { get; }
 
-    /// <summary>The changed files: the name each one had at the <see cref="Base"/>, and the current one.</summary>
+    /// <summary>
+    /// The changed files: the name each one had at the <see cref="Base"/>, and the current one. For new and deleted ones,
+    /// both are the same. If the content of a file is in another one now, both of them have its name.
+    /// </summary>
     public Dictionary<string, string> Files { get; } = new();
-
-    /// <summary>All files of the repository: without ignored ones and submodules, but with new files.</summary>
-    public HashSet<string> AllFiles() =>
-        Git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
-            .Split('\0', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>Writes all files as they were at the <see cref="Base"/> into a new folder.</summary>
     public void ExportBase(string folder)
     {
         // With an index of its own, this neither touches the repository nor runs any hooks.
-        var index = ("GIT_INDEX_FILE", folder + ".index");
+        var index = ("GIT_INDEX_FILE", IndexOf(folder));
         var noLargeFiles = ("GIT_LFS_SKIP_SMUDGE", "1");
         ProcessRunner.Git(_repoPath, new[] { "read-tree", Base }, index);
         ProcessRunner.Git(_repoPath, new[] { "checkout-index", "--all", $"--prefix={PathUtils.ToPosix(folder)}/" }, index, noLargeFiles);
     }
 
-    /// <summary>
-    /// Git recognizes a renamed file by its content. The single line of an <c>index.ts</c> is not enough
-    /// for that when it changes as well, but the file moves along with the others in its folder.
-    /// </summary>
-    private void FollowFolders()
+    /// <summary>Whoever has read the files of <see cref="ExportBase"/> may have missed those that somebody deleted meanwhile.</summary>
+    public void EnsureBaseIsComplete(string folder)
     {
-        var moved = Files.Where(file => file.Key != file.Value).Select(MovedFolder).GroupBy(folder => folder.From, folder => folder.To)
-            .ToDictionary(folders => folders.Key, folders => folders.GroupBy(to => to).MaxBy(group => group.Count())!.Key);
-        foreach (var file in Files.Keys.Where(file => !Exists(file)).ToList())
+        var index = IndexOf(folder); // without it, Git would not miss any file
+        if (!File.Exists(index) || ProcessRunner.Git(_repoPath, ["--work-tree", folder, "ls-files", "--deleted"], ("GIT_INDEX_FILE", index)) != "")
+            throw new InvalidOperationException($"Somebody, or a virus scanner, deleted files in {folder} during the check.");
+    }
+
+    private static string IndexOf(string folder) => folder + ".index";
+
+    private bool HaveSameContent(string file, string other)
+    {
+        try
         {
-            var from = PathUtils.Dirname(file);
-            while (from != "." && !moved.ContainsKey(from)) from = PathUtils.Dirname(from);
-            if (!moved.TryGetValue(from, out var to) || Files[file].StartsWith(to + "/", StringComparison.Ordinal)) continue;
-            if (PathUtils.Normalize(to + "/" + file[(from == "." ? 0 : from.Length)..]) is var now && Exists(now)) Files[file] = now;
+            var (one, two) = (new FileInfo(Path.Combine(_repoPath, file)), new FileInfo(Path.Combine(_repoPath, other)));
+            if (one.LinkTarget is { } target) return target == two.LinkTarget; // and not the files they lead to
+            return one.Length == two.Length && File.ReadAllBytes(one.FullName).AsSpan().SequenceEqual(File.ReadAllBytes(two.FullName));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// When the date of a file does not tell whether it changed, as in a copied repository, Git compares the contents.
+    /// It notes the answer in its index and locks that for a moment, in which nobody could commit. Hence the copy.
+    /// Without a place for one, Git can still do that, or it leaves it out if nobody can write there either.
+    /// </summary>
+    private List<DiffEntry> FindChanges(HashSet<string> newFiles)
+    {
+        try
+        {
+            using var temp = new TempFolder();
+            var index = GitPath("index");
+            if (File.Exists(index)) File.Copy(index, temp.PathOf("index"));
+            var changes = ReadDiff(ProcessRunner.Git(_repoPath, [.. CompleteIndex, .. DiffToBase], ("GIT_INDEX_FILE", temp.PathOf("index"))));
+            changes = FindMovedFiles(changes, newFiles, temp);
+            temp.EnsureItStillExists(); // without the copy of the index, all files would seem to be deleted
+            return changes;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return ReadDiff(Git(DiffToBase));
+        }
+    }
+
+    /// <summary>
+    /// If somebody moves a file without telling Git, it says that the file was deleted, or that it became another new one that
+    /// is similar. For such files, it looks once more, and this time it also sees the new ones. Only those with the same
+    /// ending: the others can be large, or have a filter that stores them somewhere, such as that of Git LFS.
+    /// </summary>
+    private List<DiffEntry> FindMovedFiles(List<DiffEntry> changes, HashSet<string> newFiles, TempFolder temp)
+    {
+        // Git adds nothing at all if one of the patterns fits no file, and folders such as .github are left out here.
+        var endings = newFiles.Where(file => !file.Split('/')[..^1].Any(folder => folder.StartsWith('.'))).Select(file => Path.GetExtension(file));
+        var patterns = changes.Where(change => change.Status == 'D' || change.Status == 'R' && change.Similarity < 100)
+            .Select(change => Path.GetExtension(change.File)).Intersect(endings)
+            .Where(ending => ending.Length > 1 && ending[1..].All(char.IsLetterOrDigit)).Select(ending => "*" + ending).ToList();
+        if (patterns.Count == 0) return changes;
+
+        // This writes an object without any content, which must not get into the repository, either. Git looks for it later on, in a
+        // partial clone also in the remote one. Some files cannot be added, such as those in a folder that a sparse checkout leaves out.
+        var index = ("GIT_INDEX_FILE", temp.PathOf("index"));
+        ProcessRunner.Run([.. CompleteIndex, "add", "--intent-to-add", "--ignore-errors", "--", .. patterns, ":(exclude,glob)**/.*/**"], _repoPath,
+            index, ("GIT_OBJECT_DIRECTORY", temp.PathOf("")), ("GIT_ALTERNATE_OBJECT_DIRECTORIES", GitPath("objects")));
+        var (code, diff, _) = ProcessRunner.Run([.. CompleteIndex, .. DiffToBase], _repoPath, index, ("GIT_ALTERNATE_OBJECT_DIRECTORIES", temp.PathOf("")));
+        if (code != 0) return changes;
+
+        // Two files of the last commit are not the same one, no matter how similar they are.
+        var committed = Git("ls-tree", "-r", "-z", "--name-only", "HEAD").Split('\0').ToHashSet();
+        var known = changes.Where(change => change.Status == 'R' && !(committed.Contains(change.File) && committed.Contains(change.Now)));
+        return WithoutCopies(ReadDiff(diff), known.DistinctBy(change => change.File).ToDictionary(change => change.File), newFiles);
+    }
+
+    /// <summary>
+    /// Git now also sees the files that it does not know. Somebody may have kept one of them as a copy of the old or the new
+    /// file. Then the old file seems to have become that copy, the new one seems to have been another old file, and so on.
+    /// For all of these, the first answer was right. The result also has the copies, with the letter C.
+    /// </summary>
+    /// <param name="known">The renamed files of the first answer.</param>
+    private List<DiffEntry> WithoutCopies(List<DiffEntry> changes, Dictionary<string, DiffEntry> known, HashSet<string> newFiles)
+    {
+        var renamed = changes.Where(change => change.Status == 'R').DistinctBy(change => change.Now).ToDictionary(change => change.Now);
+        var copies = new List<DiffEntry>();
+        foreach (var file in newFiles)
+        {
+            if (!renamed.TryGetValue(file, out var change) || !known.TryGetValue(change.File, out var before)) continue;
+            if (change.Similarity != 100 && !HaveSameContent(file, before.Now)) continue; // not a copy, but where the file went
+            copies.Add(change with { Status = 'C' });
+            do renamed.Remove(change.Now);
+            while (known.TryGetValue(change.File, out before) && renamed.TryGetValue(before.Now, out change));
         }
 
-        bool Exists(string file) => File.Exists(Path.Combine(_repoPath, file));
+        // This also keeps what Git only found before: if there are too many new files, it looks for those with the same content only.
+        var old = renamed.Values.Select(change => change.File).ToHashSet();
+        foreach (var change in known.Values)
+            if (!old.Contains(change.File) && renamed.TryAdd(change.Now, change)) old.Add(change.File);
+        return [.. renamed.Values, .. changes.Select(change => change.Status == 'R' ? change with { Status = 'D', Now = change.File, Similarity = 0 } : change)
+            .Where(change => !old.Contains(change.File) && !renamed.ContainsKey(change.File)), .. copies];
     }
 
-    /// <summary>For <c>libs/orders/src/order.ts</c> that is now <c>libs/sales/src/sale.ts</c>, the folder <c>libs/orders</c> has moved.</summary>
-    private static (string From, string To) MovedFolder(KeyValuePair<string, string> file)
+    /// <summary>
+    /// Nobody needs the numbers of lines, but for them, Git gets the contents all at once if it has to fetch them first.
+    /// A file that only has a new date is no change, whatever the settings of Git say.
+    /// </summary>
+    private string[] DiffToBase =>
+        ["-c", "diff.autoRefreshIndex=true", "diff", "-z", "--find-renames", "--raw", "--no-abbrev", "--numstat", "--ignore-submodules=dirty", Base, "--"];
+
+    private static List<DiffEntry> ReadDiff(string diff)
     {
-        var (from, to) = (PathUtils.Dirname(file.Key), PathUtils.Dirname(file.Value));
-        while (from != "." && Path.GetFileName(from) == Path.GetFileName(to))
-            (from, to) = (PathUtils.Dirname(from), PathUtils.Dirname(to));
-        return (from, to);
+        var changes = new List<DiffEntry>();
+        using var fields = diff.Split('\0').AsEnumerable().GetEnumerator();
+        while (fields.MoveNext() && fields.Current.StartsWith(':')) // the numbers of lines come last
+        {
+            var info = fields.Current.Split(' '); // both modes, both contents, and the status, such as R087
+            var similarity = info[4][0] == 'R' ? int.Parse(info[4].AsSpan(1)) : 0;
+            fields.MoveNext();
+            var file = fields.Current;
+            if (info[4][0] == 'R') fields.MoveNext(); // only then, there are two names
+            changes.Add(new(info[4][0], file, fields.Current, similarity, info[2], info[3]));
+        }
+        return changes;
     }
+
+    /// <summary>The ids of those that several files had at the <see cref="Base"/>.</summary>
+    private HashSet<string> FindCommonContents() =>
+        Git("ls-tree", "-r", "-z", Base).Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .GroupBy(file => file.Split(' ', '\t')[2]).Where(files => files.Count() > 1).Select(files => files.Key).ToHashSet(); // after the mode and the type
+
+    /// <summary>With a slash at the end, another repository in this one is meant.</summary>
+    private HashSet<string> ListFiles(params string[] options) =>
+        Git(["ls-files", "-z", .. options]).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(file => file.TrimEnd('/')).ToHashSet();
 
     private string FindBase(string target)
     {
-        var (code, commit, error) = ProcessRunner.Run("git", new[] { "merge-base", "--", target, "HEAD" }, _repoPath);
+        var (code, commit, error) = ProcessRunner.Run(new[] { "merge-base", "--", target, "HEAD" }, _repoPath);
         if (code == 0) return commit.Trim();
         throw new InvalidOperationException(
-            IsShallow ? $"'{target}' cannot be compared in a shallow clone. Fetch the whole history, with actions/checkout by 'fetch-depth: 0'."
-            : error.Length > 0 ? $"'{target}' cannot be compared: {error.Trim()}"
-            : $"'{target}' and the current branch have no commit in common.");
+            (error.Length > 0 ? $"'{target}' cannot be compared: {error.Trim()}." : $"'{target}' and the current branch have no commit in common.")
+            + (_isShallow ? " This clone is shallow: fetch the whole history, with actions/checkout by 'fetch-depth: 0'." : ""));
     }
+
+    private string GitPath(string name) => Path.Combine(_repoPath, Git("rev-parse", "--git-path", name).TrimEnd('\n'));
 
     private string Git(params string[] args) => ProcessRunner.Git(_repoPath, args);
 }
