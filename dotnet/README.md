@@ -298,9 +298,10 @@ as long as it does not list any `scopes`, the modules are detected in each run.
 
 ### AI assistants (MCP)
 
-An AI assistant that changes code reads the code, but not its history. With this server for the
-[Model Context Protocol](https://modelcontextprotocol.io), assistants such as Claude Code or
-Codex can ask Detective themselves:
+The code does not show everything that matters before a change: which other files usually change
+along, for example, is only in the history. With this server for the
+[Model Context Protocol](https://modelcontextprotocol.io), AI assistants such as Claude Code or
+Codex can ask Detective about that:
 
 | Tool | Question it answers |
 | --- | --- |
@@ -382,8 +383,10 @@ Both name files of all kinds, such as templates or translations, but none that a
 not count.
 
 The server only reads: it writes neither a configuration nor a cache into the repository, but
-uses what is there. It notices when the code has changed. The coupling, the hidden coupling and a
-check with rules then analyze it again, which can take a minute or two in a large repository.
+uses what is there. So it reads the history again in each session and after each commit, which
+takes some seconds in a large repository. The coupling, the hidden coupling and a check with rules
+also analyze all of the code, once in each session and again when the code has changed. That can
+take a minute or two.
 
 The web API has the same tools at `http://localhost:3334/mcp`, for the repository it analyzes or,
 with `?path=`, for another one:
