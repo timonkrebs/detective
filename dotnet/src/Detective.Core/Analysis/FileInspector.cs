@@ -86,7 +86,7 @@ internal sealed class FileInspector
                 LargeCommits = largeCommits,
                 LastChange = latest,
                 Fixes = fixes.GetValueOrDefault(file, []),
-                Complexity = analyzed.Contains(file) ? TryMeasure(FullPath(file)) : null,
+                Complexity = analyzed.Contains(file) && IsInGit(file) ? TryMeasure(FullPath(file)) : null,
                 Trend = trends?.Files.Find(trend => trend.FileName == file),
                 Rules = _isAnalyzed.IsMatch(file) ? _rules.AppliedTo(file, _analyzedFiles) : [],
             };
@@ -113,7 +113,7 @@ internal sealed class FileInspector
     /// <summary>The files somebody means.</summary>
     private IEnumerable<Found> Find(string path)
     {
-        var file = PathUtils.ToRepoPath(_repoPath, path);
+        var file = ToRepoPath(path);
         if (file == ".." || file.StartsWith("../") || Path.IsPathRooted(file))
             return [new(path, $"It is not in the repository {_repoPath}. Use a path relative to that folder.", IsKnown: false)];
         file = AsGitWritesIt(file);
@@ -136,6 +136,13 @@ internal sealed class FileInspector
         if (similar.Count == 1) return [.. old, new(similar[0], $"There is no '{file}', but the path of this file ends like that.")];
         var more = similar.Count > 10 ? $" and {similar.Count - 10} more" : "";
         return [new(isOldName ? file : path, $"It could be one of these: {string.Join(", ", similar.Take(10))}{more}.", IsKnown: isOldName)];
+    }
+
+    /// <summary>On Linux, a name can hold a <c>\</c>. Otherwise, somebody writes the path as on Windows.</summary>
+    private string ToRepoPath(string path)
+    {
+        var exact = Path.GetRelativePath(_repoPath, Path.GetFullPath(path, _repoPath));
+        return _files.Contains(exact) || _changes.CountCommits(exact).All > 0 ? exact : PathUtils.ToRepoPath(_repoPath, path);
     }
 
     /// <summary>

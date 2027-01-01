@@ -145,7 +145,7 @@ public sealed class HotspotAnalyzer
     {
         var filePath = Path.Combine(_repoPath, change.Path.Replace('/', Path.DirectorySeparatorChar));
         // Not in the working tree (e.g. since-deleted file) -> complexity unknown.
-        if (!File.Exists(filePath) || SourceFiles.IsLink(filePath)) return -1;
+        if (!File.Exists(filePath) || SourceFiles.IsLink(filePath) || SourceFiles.IsBehindLink(_repoPath, change.Path)) return -1;
         try
         {
             var sourceCode = File.ReadAllText(filePath);

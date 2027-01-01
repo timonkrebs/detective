@@ -331,8 +331,7 @@ public class TrendAnalysisTests
         using var repo = new TempGitRepo();
         repo.Write("A.cs", Code(2));
         repo.Commit("init");
-        repo.Git("fetch", "-q", other.Path, "HEAD");
-        repo.Git("merge", "-q", "--allow-unrelated-histories", "-m", "Merge the other project", "FETCH_HEAD");
+        repo.Merge(other, "Merge the other project");
 
         Assert.Equal(new[] { ("Test User", "init"), ("Ann", "begin the other project") }, LatestChanges(repo));
     }

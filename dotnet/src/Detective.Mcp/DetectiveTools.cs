@@ -135,7 +135,7 @@ internal sealed class DetectiveTools(Func<DetectiveEngine> findEngine)
         var rising = result.Files.FindAll(file => file.Rise > 0);
         return new Trends(result.DescribePeriod(), rising.Count, rising.Take(top).Select(file => new RisingFile(
             file.FileName, file.Rise, file.Start.Complexity, file.Now.Complexity, file.Changes.Count,
-            ToStep(file.Changes.MaxBy(change => change.Rise)!), Day(file.Added))).ToList(), NoteOnLanguages(engine));
+            ToStep(file.Changes.MaxBy(change => change.Rise)!), Day(file.Added))).ToList(), Join(NoteOnLanguages(engine), engine.NoteOnHistory()));
     }
 
     [McpServerTool(Name = "hidden_coupling", Title = "Hidden coupling",

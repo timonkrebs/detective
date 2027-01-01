@@ -343,6 +343,26 @@ public class CheckTests
         }
     }
 
+    /// <summary>If its content changed a lot, Git says that one file was deleted and another one added.</summary>
+    [Theory]
+    [InlineData(false, 3)]
+    [InlineData(true, 4)]
+    public void A_file_that_moved_along_with_its_folder_counts_once(bool leavesLink, int expected)
+    {
+        if (leavesLink && OperatingSystem.IsWindows()) return; // only lets administrators create links
+        using var repo = new TempGitRepo();
+        foreach (var name in new[] { "one", "two", "three" }) repo.Write($"Old/{name}.txt", $"This text about {name}\nhas some lines\nthat stay the same.\n");
+        repo.Commit("init");
+
+        repo.Git("mv", "Old", "New");
+        repo.Write("New/two.txt", "Something else");
+        if (leavesLink) Directory.CreateSymbolicLink(Path.Combine(repo.Path, "Old"), "New"); // for those who still use the old name
+        repo.Commit("move");
+
+        var result = Check(repo, "HEAD~1");
+        Assert.Equal((expected, expected), (result.ChangedFiles - 1, result.UncheckedFiles - 1)); // without the new configuration
+    }
+
     [Fact]
     public void Without_a_common_commit_it_says_what_to_do()
     {

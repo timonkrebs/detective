@@ -200,7 +200,8 @@ public sealed class DetectiveEngine
         var changes = new BranchChanges(RepoPath, branch);
         var leftOut = config.Forbidden.Count > 0 ? FindCodeLeftOut(config) : [];
         var violations = FindViolations(config, changes, leftOut);
-        var changedFiles = changes.Files.Values.Concat(changes.NewFiles).ToList();
+        // A file that moved along with its folder can be there twice: Git may say that it was deleted and another one added.
+        var changedFiles = changes.Files.Values.Concat(changes.NewFiles).Distinct().ToList();
         return new CheckResult
         {
             Base = changes.Base,
@@ -223,7 +224,8 @@ public sealed class DetectiveEngine
         return file =>
         {
             var path = Path.Combine(RepoPath, file);
-            return File.Exists(path) || SourceFiles.IsLink(path) || leftOut.Value.Contains(file); // a link can also lead to a folder
+            return (File.Exists(path) || SourceFiles.IsLink(path)) && !SourceFiles.IsBehindLink(RepoPath, file) // a link can also lead to a folder
+                || leftOut.Value.Contains(file);
         };
     }
 

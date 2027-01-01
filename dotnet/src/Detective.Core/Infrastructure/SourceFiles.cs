@@ -19,7 +19,7 @@ public static class SourceFiles
 
     // What the analyses of the dependencies read: code, projects with their imports, tsconfig.json and templates.
     private static readonly string[] Code =
-        { ".cs", ".csproj", ".props", ".targets", ".projitems", ".proj", ".ts", ".json", ".html", ".svg" };
+        { ".cs", ".csproj", ".props", ".targets", ".projitems", ".proj", ".ts", ".json", ".html", ".htm", ".svg" };
 
     /// <summary>Repo-relative, forward-slash paths of all files with one of these extensions, sorted.</summary>
     public static List<string> Find(string repoPath, params string[] extensions) =>
@@ -43,6 +43,17 @@ public static class SourceFiles
 
     /// <summary>What a link leads to is not analyzed: it can be outside of the repository, or no file at all.</summary>
     public static bool IsLink(string path) => new FileInfo(path).LinkTarget != null;
+
+    /// <summary>
+    /// Whether one of the folders around a file is a link. Git does not look behind it, so the files of a folder that
+    /// somebody replaced by a link are gone, even if there are others of the same name now.
+    /// </summary>
+    public static bool IsBehindLink(string repoPath, string file)
+    {
+        for (var end = file.IndexOf('/'); end >= 0; end = file.IndexOf('/', end + 1))
+            if (IsLink(Path.Combine(repoPath, file[..end]))) return true;
+        return false;
+    }
 
     /// <summary>True for folders that never hold source code of the repository itself.</summary>
     public static bool IsIgnored(ReadOnlySpan<char> folderName) =>

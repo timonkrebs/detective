@@ -59,6 +59,13 @@ public sealed class TempGitRepo : IDisposable
         static string Iso(DateTimeOffset date) => date.ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Merges the history of another repository, which has a first commit of its own.</summary>
+    public void Merge(TempGitRepo other, string message = "merge")
+    {
+        Git("fetch", "-q", other.Path, "HEAD");
+        Git("merge", "-q", "--no-ff", "--allow-unrelated-histories", "-m", message, "FETCH_HEAD");
+    }
+
     /// <summary>A clone that lacks the older commits.</summary>
     public TempGitRepo ShallowClone(int depth)
     {

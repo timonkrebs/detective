@@ -72,7 +72,7 @@ public sealed class GitLogProvider
             using (var cache = forceRefresh ? null : OpenCache(key))
                 if (cache != null) return cache.ReadToEnd();
 
-            var log = Git([.. LogSettings(), .. LogCommand]);
+            var log = ReadLog(["HEAD"]);
             if (_readOnly) _latest = (key, log);
             else WriteCache(key, log);
             return log;
@@ -83,14 +83,36 @@ public sealed class GitLogProvider
     /// The log up to a commit, with everything a merged branch brought along as one change. The
     /// commits of the branch itself are left out. Not cached.
     /// </summary>
-    public string GetMainLine(string commit, params string[] options) =>
-        Git([.. LogSettings(), "-c", "log.diffMerges=separate", .. LogCommand, "--first-parent", "-m", .. options, commit]); // what -m shows is a setting, too
+    public string GetMainLine(string commit, params string[] options) => ReadLog(["--first-parent", commit], ["-m", .. options]);
 
     /// <summary>
     /// The first commit adds all of its files. In a shallow clone, Git would say the same about each commit whose
-    /// predecessors are missing, and its author would seem to have written everything that was there before.
+    /// predecessors are missing, and its author would seem to have written everything that was there before. So these
+    /// come without files. There can be commits of both kinds: some branches are short, or began in another repository.
     /// </summary>
-    private string[] LogSettings() => ["-c", "log.showRoot=" + (GetDateOfCutOff() == null ? "true" : "false")];
+    private string ReadLog(string[] commits, params string[] options)
+    {
+        var first = File.Exists(ShallowFile()) ? GetFirstCommits(commits) : null;
+        if (first == null || !first.Contains(true)) return Read(commits, withFirst: true);
+
+        var log = Read(commits, withFirst: false);
+        foreach (var commit in first[false])
+        {
+            var complete = Read(["--no-walk", commit], withFirst: true);
+            log = log.Replace('\0' + complete.Split('\n', 2)[0], '\0' + complete); // a NUL is before all but the latest commit
+        }
+        return log;
+
+        string Read(string[] commits, bool withFirst) => Git(
+            ["-c", "log.showRoot=" + (withFirst ? "true" : "false"), "-c", "log.diffMerges=separate", // what -m shows is a setting, too
+            .. LogCommand, .. options, .. commits]);
+    }
+
+    /// <summary>The commits without known predecessors, by whether they had some that this shallow clone lacks.</summary>
+    private ILookup<bool, string> GetFirstCommits(string[] commits) =>
+        Git(["rev-list", "--encoding=UTF-8", "--max-parents=0", "--header", .. commits]) // shows them as they are stored, see IsCutOff
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .ToLookup(NamesParents, commit => commit.Split('\n', 2)[0]);
 
     /// <summary>
     /// Only the commits of <see cref="GetMainLine"/>, the latest first. The dates are not those of the authors but of
@@ -124,7 +146,9 @@ public sealed class GitLogProvider
     /// Whether a commit without known predecessors had some that this shallow clone lacks. To Git, such a
     /// commit adds all files; only the commit itself still names its parents.
     /// </summary>
-    public bool IsCutOff(string commit) => Git("cat-file", "commit", commit).Split("\n\n", 2)[0].Contains("\nparent ");
+    public bool IsCutOff(string commit) => NamesParents(Git("cat-file", "commit", commit));
+
+    private static bool NamesParents(string commit) => commit.Split("\n\n", 2)[0].Contains("\nparent "); // the message comes after that
 
     /// <summary>
     /// All commits after another one, also those of merged branches, for <see cref="Merges"/>. Those without known

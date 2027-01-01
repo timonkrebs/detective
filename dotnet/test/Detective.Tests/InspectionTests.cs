@@ -484,6 +484,50 @@ public class InspectionTests
         Assert.Equal(["A/One.cs", "B/Two.cs"], Engine(repo).Hotspots(new HotspotCriteria { MinScore = 0 }).Hotspots.Select(file => file.FileName).Order());
     }
 
+    /// <summary>To Git, the files of the folder are gone then, although there can be others of the same name.</summary>
+    [Theory]
+    [InlineData("B")]
+    [InlineData("B/Sub")]
+    public void Does_not_look_into_a_folder_that_was_replaced_by_a_link(string folder)
+    {
+        if (OperatingSystem.IsWindows()) return; // only lets administrators create links
+        using var other = TempGitRepo.WithTwoProjects();
+        other.Write("B/Sub/Deep/Three.cs", "class Three { }");
+        using var repo = TempGitRepo.WithTwoProjects();
+        for (var i = 1; i <= 3; i++) repo.Change($"Fix {i}", ("B/Sub/Deep/Three.cs", $"class Three {{ int x{i}; }}"), ("A/One.cs", $"class One {{ int x{i}; }}"));
+        Assert.Equal((3, 1, null), Three());
+        Assert.Equal(["A/One.cs", "B/Sub/Deep/Three.cs", "B/Two.cs"], Hotspots());
+        Assert.Equal(["A/One.cs", "B/Sub/Deep/Three.cs"], Engine(repo).BugfixHotspots().Select(file => file.FileName).Order());
+
+        Directory.Delete(Path.Combine(repo.Path, folder), recursive: true);
+        Directory.CreateSymbolicLink(Path.Combine(repo.Path, folder), Path.Combine(other.Path, folder));
+
+        Assert.Equal((3, null, "It is not in git here: it is ignored, behind a link, part of a submodule, or a folder without files."), Three());
+        Assert.Equal(folder == "B" ? ["A/One.cs"] : ["A/One.cs", "B/Two.cs"], Hotspots());
+        Assert.Equal(["A/One.cs"], Engine(repo).BugfixHotspots().Select(file => file.FileName));
+        Assert.Empty(Engine(repo).Inspect(["A/One.cs"], 1).Companions);
+
+        (int?, int?, string?) Three() => Inspect(repo, "B/Sub/Deep/Three.cs").Single() is var file ? (file.Commits, file.Complexity, file.Note) : default;
+        IEnumerable<string> Hotspots() => Engine(repo).Hotspots(new HotspotCriteria { MinScore = 0 }).Hotspots.Select(file => file.FileName).Order();
+    }
+
+    /// <summary>On Linux, that happens when somebody unpacks an archive from Windows there.</summary>
+    [Fact]
+    public void A_name_can_hold_a_backslash()
+    {
+        if (OperatingSystem.IsWindows()) return; // there, it separates folders
+        using var repo = TempGitRepo.WithTwoProjects();
+        repo.Change("unpack", ("A\\One.cs", "class Other { }"), ("\\Root.cs", "class Root { }"));
+        repo.Write("New\\One.cs", "class New { }");
+
+        Assert.Equal(
+            [("A\\One.cs", 1), ("\\Root.cs", 1), ("New\\One.cs", 0), ("B/Two.cs", 1)],
+            Inspect(repo, "A\\One.cs", "\\Root.cs", "./New\\One.cs", "B\\Two.cs").Select(file => (file.FileName, file.Commits!.Value)));
+
+        repo.Git("rm", "-q", "A\\\\One.cs"); // to Git, this is a pattern
+        Assert.Equal(("A\\One.cs", "It does not exist any more."), Inspect(repo, "A\\One.cs").Select(file => (file.FileName, file.Note)).Single());
+    }
+
     [Fact]
     public void A_file_that_cannot_be_read_does_not_hide_the_others()
     {
@@ -808,6 +852,31 @@ public class InspectionTests
         Assert.Null(Engine(clone).NoteOnHistory());
         Assert.False(Engine(clone).Check("HEAD").IsHistoryIncomplete);
         Assert.Equal([("A/One.cs", 2), ("B/Two.cs", 1)], Engine(clone).Hotspots(new HotspotCriteria()).Hotspots.Select(file => (file.FileName, file.Commits)).Order());
+    }
+
+    /// <summary>When another repository was merged, its first commit can still be there, and it did add all of its files.</summary>
+    [Fact]
+    public void A_shallow_clone_can_have_the_whole_history_of_a_branch()
+    {
+        using var other = new TempGitRepo();
+        other.Change("Fix everything\n\nparent companies wanted it", ("C/C.csproj", "<Project />"), ("C/Three.cs", "class Three { }"));
+        other.Change("Fix it again", ("C/Three.cs", "class Three { int x; }"));
+        using var repo = TempGitRepo.WithTwoProjects();
+        for (var i = 1; i <= 3; i++) repo.Change($"Fix {i}", ("A/One.cs", $"class C{i} {{ }}"));
+        repo.Merge(other);
+        using var clone = repo.ShallowClone(3); // "Fix 2" is the first one of the main line
+
+        Assert.NotNull(Engine(clone).NoteOnHistory());
+        Assert.Equal([("A/One.cs", 1), ("C/Three.cs", 2)], Engine(clone).Hotspots(new HotspotCriteria()).Hotspots.Select(file => (file.FileName, file.Commits)).Order());
+        Assert.Equal((1, 2), (Inspect(clone, "C/C.csproj").Single().Commits, Inspect(clone, "C/Three.cs").Single().Fixes.Count));
+
+        // It can also be the main line that is complete.
+        other.Merge(repo);
+        using var reversed = other.ShallowClone(3);
+        Assert.NotNull(Engine(reversed).NoteOnHistory());
+        var trends = Engine(reversed).Trends();
+        Assert.False(trends.IsHistoryIncomplete);
+        Assert.Equal(2, trends.Files.Single(file => file.FileName == "C/Three.cs").Changes.Count);
     }
 
     /// <summary>The branches are cut off at the same number of commits, not at the same time.</summary>

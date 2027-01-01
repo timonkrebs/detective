@@ -162,6 +162,7 @@ public class GitLogParserTests
     [InlineData("log.showRoot", "false")]
     [InlineData("log.diffMerges", "off")]
     [InlineData("log.showSignature", "true")]
+    [InlineData("color.ui", "always")]
     public void Settings_of_the_user_do_not_change_the_log(string name, string value)
     {
         using var repo = TempGitRepo.WithTwoProjects();
@@ -170,19 +171,27 @@ public class GitLogParserTests
         repo.Commit("Fix für die Größe");
         repo.Git("checkout", "-q", "-");
         repo.Git("merge", "-q", "--no-ff", "-m", "merge", "feature");
+        using var other = new TempGitRepo();
+        other.Change("begin", ("C/Three.cs", "class Three { }"));
+        repo.Merge(other);
         // Any signature will do: this one makes Git fail as soon as it looks at it.
         repo.Write("signed", repo.Git("cat-file", "commit", "HEAD").Replace("\n\n", "\ngpgsig x\n\n"));
         repo.Git("update-ref", "HEAD", repo.Git("hash-object", "-t", "commit", "-w", "signed").Trim());
-        var git = new GitLogProvider(repo.Path);
-        var logs = Logs();
-        Assert.Contains("Fix für die Größe", logs[0]);
+        using var clone = repo.ShallowClone(3); // lacks the first commit of the main line, but not that of the other repository
 
-        repo.Git("config", name, value);
+        foreach (var each in new[] { repo, clone })
+        {
+            var git = new GitLogProvider(each.Path);
+            var logs = Logs(git);
+            Assert.Contains("Fix für die Größe", logs[0]);
 
-        Assert.Equal(logs, Logs());
+            each.Git("config", name, value);
+
+            Assert.Equal(logs, Logs(git));
+        }
 
         // What the trend analysis asks for comes last.
-        string[] Logs() =>
+        static string[] Logs(GitLogProvider git) =>
         [
             git.GetLog(forceRefresh: true), git.GetMainLine("HEAD"), git.GetMainLine("HEAD", "--raw", "--no-abbrev"),
             git.GetCommits("HEAD", after: null), string.Join("\n", git.GetMainLineCommits()), string.Join("\n", git.GetFiles("HEAD")),

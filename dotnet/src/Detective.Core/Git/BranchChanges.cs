@@ -58,7 +58,7 @@ internal sealed class BranchChanges
             if (PathUtils.Normalize(to + "/" + file[(from == "." ? 0 : from.Length)..]) is var now && Exists(now)) Files[file] = now;
         }
 
-        bool Exists(string file) => File.Exists(Path.Combine(_repoPath, file));
+        bool Exists(string file) => File.Exists(Path.Combine(_repoPath, file)) && !SourceFiles.IsBehindLink(_repoPath, file);
     }
 
     /// <summary>For <c>libs/orders/src/order.ts</c> that is now <c>libs/sales/src/sale.ts</c>, the folder <c>libs/orders</c> has moved.</summary>

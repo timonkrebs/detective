@@ -373,7 +373,7 @@ public class McpTests : IClassFixture<WebApplicationFactory<Program>>
         await using var client = await Start(clone);
 
         var note = $"This clone is shallow: it lacks changes up to {day}. 'git fetch --unshallow' gets them.";
-        foreach (var tool in new[] { "hotspots", "module_coupling", "team_alignment" })
+        foreach (var tool in new[] { "hotspots", "trend_analysis", "module_coupling", "team_alignment" })
             Assert.Equal(note, (await Call(client, tool)).Result.GetProperty("note").GetString());
         foreach (var tool in new[] { "bugfix_hotspots", "hidden_coupling" })
             Assert.EndsWith("weaker signs. " + note, (await Call(client, tool)).Result.GetProperty("note").GetString());
