@@ -318,6 +318,29 @@ public class CliTests
         (int ExitCode, string, string Error) Check() => RunIn(new() { ["TMPDIR"] = temp.FullName }, repo.Path, "--check", "HEAD");
     }
 
+    /// <summary>Git keeps the bytes of each name. In old repositories, they are not always UTF-8, and then some names look the same here.</summary>
+    [Fact]
+    public void A_check_also_works_with_names_that_nobody_can_read()
+    {
+        if (!OperatingSystem.IsLinux()) return; // the others do not allow them
+        using var repo = WithViolations(1);
+        repo.Write(".gitignore", "temp");
+        repo.Write("notes.txt", "Notes");
+        Shell("mkdir temp Docs; for name in 'Gr\\366\\337e' 'Gr\\374\\337e'; do echo \"$name\" > \"$(printf \"Docs/$name.txt\")\"; done");
+        repo.Commit("add texts");
+        repo.Git("mv", "Docs", "Texts");
+        repo.Git("mv", "Code/file0.ts", "Code/moved.ts");
+        repo.Move("notes.txt", "Texts/notes.txt"); // without telling Git, which is asked twice then
+
+        var (exitCode, output, error) = RunIn(new() { ["TMPDIR"] = Path.Combine(repo.Path, "temp") }, repo.Path, "--check", "HEAD");
+        Shell("rm -r Texts temp"); // .NET cannot delete them, either
+        Assert.DoesNotContain("error", error);
+        Assert.Contains("(older ones, which do not count: 1)", output);
+        Assert.Equal(0, exitCode);
+
+        void Shell(string command) => Process.Start(new ProcessStartInfo("sh", ["-c", command]) { WorkingDirectory = repo.Path })!.WaitForExit();
+    }
+
     private static TempGitRepo WithViolations(int count)
     {
         var repo = new TempGitRepo();

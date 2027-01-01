@@ -448,17 +448,20 @@ public class CheckTests
     }
 
     /// <summary>Like the <c>index.ts</c> of each feature in an Angular application. Git takes any of them, and only the other files tell which.</summary>
+    /// <param name="change">For the first one. The other one looks as if it was the first one before.</param>
     [Theory]
     [InlineData("features/orders > , features/users > admin/users")]
     [InlineData("features/orders > admin/orders, features/users > admin/users")]
     [InlineData("features/orders > admin/people, features/users > admin/members")]
     [InlineData(" > admin/orders, features/users > admin/users")]
-    public void A_file_with_the_same_content_as_others_moves_along_with_its_folder(string moves)
+    [InlineData("features/orders > admin/orders, features/users > admin/users", "// similar\n")]
+    [InlineData("features/orders > admin/orders, features/users > admin/users", "export * from './list';\nexport * from './edit';\n")]
+    [InlineData("features/orders > admin/people, features/users > admin/members", "export * from './list';\nexport * from './edit';\n")]
+    public void A_file_with_the_same_content_as_others_moves_along_with_its_folder(string moves, string change = "")
     {
         using var repo = new TempGitRepo();
-        repo.Write(".detective/dotnet/config.json", """{ "filter": { "files": ["**/*.ts"] }, "forbidden": [{ "from": "shell", "to": "features" }, { "from": "shell", "to": "admin" }] }""");
+        WriteShellRule(repo, "features", "admin");
         foreach (var folder in new[] { "features/orders", "features/users" }) WriteFeature(folder);
-        foreach (var file in new[] { "features/app.ts", "admin/app.ts" }) repo.Write(file, ""); // so that both rules always have an effect
         repo.Write("shell/shell.ts", "import { Page } from '../features/users';\nnew Page();\n");
         repo.Commit("init");
 
@@ -471,6 +474,7 @@ public class CheckTests
             else foreach (var name in new[] { "index", "link", "page", "list", "edit" }) repo.Move($"{move[0]}/{name}.ts", $"{move[1]}/{name}.ts");
         }
         repo.Write("shell/shell.ts", $"import {{ Page }} from '../{users}';\nnew Page();\n");
+        if (change != "") File.AppendAllText(Path.Combine(repo.Path, moves.Split(", ")[0].Split(" > ")[1], "index.ts"), change);
 
         foreach (var known in new[] { "shell", users, "." }) // Git knows none of the new files, those of one folder, or all
         {
@@ -486,8 +490,246 @@ public class CheckTests
         {
             repo.Write($"{folder}/index.ts", "export * from './page';\n");
             File.CreateSymbolicLink(Path.Combine(repo.Path, folder, "link.ts"), "nowhere.ts");
-            foreach (var name in new[] { "Page", "List", "Edit" }) repo.Write($"{folder}/{name.ToLower()}.ts", $"export class {name} {{\n  // This is the one of {folder}.\n  title = '{folder}';\n}}\n");
+            foreach (var name in new[] { "Page", "List", "Edit" }) WriteClass(repo, $"{folder}/{name.ToLower()}.ts", name, folder);
         }
+    }
+
+    /// <summary>Then one of them needs another name. Git has found it, but the folder of both would also have the one of the other.</summary>
+    [Fact]
+    public void Two_files_with_the_same_content_stay_two_when_their_folders_become_one()
+    {
+        using var repo = new TempGitRepo();
+        WriteShellRule(repo, "features", "admin");
+        foreach (var folder in new[] { "orders", "users" })
+        {
+            repo.Write($"features/{folder}/index.ts", "export * from './page';\n");
+            foreach (var name in new[] { "List", "Edit" }) WriteClass(repo, $"features/{folder}/{folder}-{name.ToLower()}.ts", name, folder);
+        }
+        repo.Write("shell/shell.ts", "import * as users from '../features/users';\n");
+        repo.Commit("init");
+
+        foreach (var (folder, index) in new[] { ("orders", "index"), ("users", "users") })
+        {
+            repo.Move($"features/{folder}/index.ts", $"admin/{index}.ts");
+            foreach (var name in new[] { "list", "edit" }) repo.Move($"features/{folder}/{folder}-{name}.ts", $"admin/{folder}-{name}.ts");
+        }
+        repo.Write("shell/shell.ts", "import * as users from '../admin/users';\n");
+        repo.Commit("one folder for both");
+
+        var result = ReadOnly(repo).Check("HEAD~1");
+        Assert.Empty(result.NewViolations);
+        Assert.Equal("admin/users.ts", Assert.Single(result.OldViolations).UsedFile);
+        Assert.Equal(7, result.ChangedFiles);
+    }
+
+    /// <summary>Git cannot tell which license went where, and a small package has more of such files than others.</summary>
+    [Theory]
+    [InlineData("libs/orders > libs/sales, libs/users > libs/members", "// Changed in one of them.\n")]
+    [InlineData(" > libs/archive, libs/orders > libs/sales")]
+    [InlineData(" > libs/archive, libs/orders > libs/sales, libs/users > libs/users", "// Changed in one of them.\n")]
+    public void Files_that_each_package_has_do_not_tell_where_others_went(string moves, string change = "")
+    {
+        var same = new[] { "index", "license", "help", "settings", "start" };
+        using var repo = new TempGitRepo();
+        WriteShellRule(repo, "libs");
+        foreach (var move in moves.Split(", ").Select(move => move.Split(" > "))) if (move[0] != "") WritePackage(move[0]);
+        repo.Write("shell/shell.ts", "import * as orders from '../libs/orders';\n");
+        repo.Commit("init");
+
+        foreach (var move in moves.Split(", ").Select(move => move.Split(" > ")))
+            if (move[0] == "") WritePackage(move[1]);
+            else if (move[0] != move[1]) repo.Git("mv", move[0], move[1]);
+        foreach (var name in same) File.AppendAllText(Path.Combine(repo.Path, $"libs/sales/{name}.ts"), change);
+        repo.Write("shell/shell.ts", "import * as orders from '../libs/sales';\n");
+        repo.Commit("other names");
+
+        var result = ReadOnly(repo).Check("HEAD~1");
+        Assert.Empty(result.NewViolations);
+        Assert.Equal("libs/sales/index.ts", Assert.Single(result.OldViolations).UsedFile);
+
+        void WritePackage(string folder)
+        {
+            foreach (var name in same) repo.Write($"{folder}/{name}.ts", $"// This {name} is the same one in each package.\nexport * from './list';\n");
+            foreach (var name in new[] { "List", "Edit" }) WriteClass(repo, $"{folder}/{name.ToLower()}.ts", name, folder);
+        }
+    }
+
+    /// <summary>Most of a short file can be the license at its start. Then Git takes the one that is as long as the old one.</summary>
+    [Fact]
+    public void A_file_is_not_another_one_because_of_its_license()
+    {
+        using var repo = WithRule();
+        const string license = "// Licensed to everybody under the license of this shop.\n// See the file LICENSE for everything that it allows.\n";
+        repo.Write("Old/Index.cs", license + "class Index { Db db; string title = \"The first page of the shop, with everything\"; }\n");
+        repo.Write("Old/Page.cs", "class Page\n{\n    // This text stays the same.\n}\n");
+        repo.Commit("init");
+
+        repo.Git("mv", "Old", "New");
+        repo.Write("New/Index.cs", license + "class Index\n{\n    Db other;\n    int Count => other.GetHashCode();\n    void Load() { }\n}\n");
+        repo.Write("New/Guard.cs", license + "class Guard { Db db; string reason = \"Not for everyone, because the shop is closed\"; }\n");
+        repo.Commit("a new one next to it");
+
+        var result = ReadOnly(repo).Check("HEAD~1");
+        Assert.Equal("New/Index.cs", Assert.Single(result.OldViolations).File);
+        Assert.Equal("New/Guard.cs", Assert.Single(result.NewViolations).File);
+    }
+
+    /// <summary>Git only knows the first part. Each of them has an <c>Index.cs</c>, and the old one is in the second part.</summary>
+    [Theory]
+    [InlineData("List", "Edit, Page")]
+    [InlineData("List, Menu, Item", "Edit")]
+    [InlineData("List, Menu, Item", "Edit", "Menu")] // the second part has a new file that has the same name as one of the first part
+    public void A_part_of_a_folder_is_no_copy_of_it(string first, string second, string name = "")
+    {
+        using var repo = WithRule();
+        foreach (var file in (first + ", " + second).Split(", ")) repo.Write($"Orders/{file}.cs", $"class {file}\n{{\n    // This text stays the same.\n}}\n");
+        repo.Write("Orders/Index.cs", "class Index\n{\n    // This is the first page.\n    Db db;\n}\n");
+        repo.Write("A.cs", "class A\n{\n    // This one is in no folder.\n}\n");
+        repo.Commit("init");
+
+        foreach (var file in first.Split(", ")) repo.Move($"Orders/{file}.cs", $"Lists/{file}.cs");
+        File.AppendAllText(Path.Combine(repo.Path, "Lists/List.cs"), "// The first part\n");
+        repo.Write("Lists/Index.cs", "class Everything { }");
+        repo.Move("A.cs", "B.cs");
+        repo.Git("add", "-A");
+        foreach (var file in (second + ", Index").Split(", ")) repo.Move($"Orders/{file}.cs", $"Forms/{file}.cs");
+        if (name != "") repo.Write($"Forms/{name}.cs", $"class Forms{name} {{ }}");
+
+        var result = ReadOnly(repo).Check("HEAD");
+        Assert.Empty(result.NewViolations);
+        Assert.Equal("Forms/Index.cs", Assert.Single(result.OldViolations).File);
+    }
+
+    /// <summary>Only one of both is used. Git knows that the content of one is that of the other by now, and takes the first one.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Files_that_have_become_the_same_move_along_with_their_folders(bool isStaged)
+    {
+        const string license = "// This is a part of the shop, in which everybody can buy something.\n// All rights reserved. See the license of the shop.\n";
+        using var repo = new TempGitRepo();
+        WriteShellRule(repo, "features");
+        foreach (var name in new[] { "orders", "users" })
+        {
+            repo.Write($"features/{name}/index.ts", $"{license}export * from './service';\nexport const {name} = '{name}';\n");
+            WriteClass(repo, $"features/{name}/service.ts", "Service", name);
+        }
+        repo.Write("shell/shell.ts", "import { orders } from '../features/orders';\n");
+        repo.Commit("init");
+
+        foreach (var (old, now) in new[] { ("orders", "sales"), ("users", "zoo") })
+        {
+            Directory.Move(Path.Combine(repo.Path, "features", old), Path.Combine(repo.Path, "features", now));
+            repo.Write($"features/{now}/index.ts", $"{license}export * from './service';\n");
+        }
+        repo.Write("shell/shell.ts", "import { orders } from '../features/sales';\n");
+        if (isStaged) repo.Git("add", "-A");
+
+        var result = ReadOnly(repo).Check("HEAD");
+        Assert.Empty(result.NewViolations);
+        Assert.Equal("features/sales/index.ts", Assert.Single(result.OldViolations).UsedFile);
+    }
+
+    /// <summary>Git knows the new feature, and not that somebody has moved the old one. Many files of a feature are similar to those of another one.</summary>
+    [Theory]
+    [InlineData(true, "pages/list, pages/edit, pages/form")]
+    [InlineData(false, "pages/list, pages/edit, pages/form")]
+    [InlineData(false)] // the new one has a file for each of the old ones
+    public void A_new_folder_with_similar_files_is_not_where_an_old_one_went(bool isCommitted, string more = "")
+    {
+        using var repo = new TempGitRepo();
+        WriteShellRule(repo, "features");
+        foreach (var name in new[] { "orders", "users" }) WriteFeature(name);
+        foreach (var name in more.Split(", ", StringSplitOptions.RemoveEmptyEntries)) WriteClass(repo, $"features/users/{name}.ts", "Page", name);
+        repo.Write("shell/shell.ts", "import { users } from '../features/users';\nimport { routes } from '../features/users/routes';\n");
+        repo.Commit("init");
+
+        WriteFeature("returns");
+        repo.Git("add", "-A");
+        if (isCommitted) repo.Git("commit", "-q", "-m", "a new feature");
+        Directory.Move(Path.Combine(repo.Path, "features/users"), Path.Combine(repo.Path, "features/members"));
+        repo.Write("shell/shell.ts", "import { users } from '../features/members';\nimport { routes } from '../features/members/routes';\n");
+
+        var result = ReadOnly(repo).Check(isCommitted ? "HEAD~1" : "HEAD");
+        Assert.Empty(result.NewViolations);
+        Assert.Equal(["features/members/index.ts", "features/members/routes.ts", "features/members/service.ts"], result.OldViolations.Select(violation => violation.UsedFile).Order());
+
+        void WriteFeature(string name)
+        {
+            repo.Write($"features/{name}/index.ts", "export * from './service';\n");
+            repo.Write($"features/{name}/service.ts", $"// This text is in the service of each feature.\nexport const {name} = ['the service', 'of', '{name}'];\n");
+            repo.Write($"features/{name}/routes.ts", $"export const routes = ['{string.Join("', '", Enumerable.Repeat(name, 9))}'];\n");
+        }
+    }
+
+    /// <summary>A smaller part of the folder is in another one, which has a new file with the same content. Git takes any of them.</summary>
+    [Theory]
+    [InlineData("Archive")]
+    [InlineData("Zoo")]
+    [InlineData("Archive", "// This line makes it less similar.\n")]
+    public void A_file_is_where_most_of_its_folder_is(string other, string change = "")
+    {
+        using var repo = WithRule();
+        foreach (var name in new[] { "Page", "List", "Menu", "Old", "Past" }) repo.Write($"Orders/{name}.cs", $"class {name}\n{{\n    // This text stays the same.\n}}\n");
+        repo.Write("Orders/Index.cs", "class Index { Db db; }");
+        repo.Commit("init");
+
+        repo.Git("mv", "Orders", "Sales");
+        foreach (var name in new[] { "Page", "List", "Menu" }) File.AppendAllText(Path.Combine(repo.Path, $"Sales/{name}.cs"), change);
+        foreach (var name in new[] { "Old", "Past" }) repo.Move($"Sales/{name}.cs", $"{other}/{name}.cs");
+        repo.Write($"{other}/Index.cs", "class Index { Db db; }");
+        repo.Commit("two folders");
+
+        var result = ReadOnly(repo).Check("HEAD~1");
+        Assert.Equal("Sales/Index.cs", Assert.Single(result.OldViolations).File);
+        Assert.Equal($"{other}/Index.cs", Assert.Single(result.NewViolations).File);
+    }
+
+    [Fact]
+    public void Files_outside_of_all_folders_can_move_into_one()
+    {
+        using var repo = WithRule();
+        repo.Write("Page.cs", "class Page\n{\n    // This text stays the same.\n}\n");
+        repo.Write("Index.cs", "class Index { Db db; }");
+        repo.Commit("init");
+
+        repo.Move("Page.cs", "Shop/Page.cs");
+        repo.Git("rm", "-q", "Index.cs");
+        repo.Write("Shop/Index.cs", "class Index { Db other; }");
+
+        var result = ReadOnly(repo).Check("HEAD");
+        Assert.Empty(result.NewViolations);
+        Assert.Equal("Shop/Index.cs", Assert.Single(result.OldViolations).File);
+    }
+
+    [Fact]
+    public void A_new_file_can_have_the_old_name_of_a_moved_one()
+    {
+        using var repo = WithRule();
+        repo.Write("Orders/Page.cs", "class Page { Db db; }");
+        repo.Commit("init");
+
+        repo.Move("Orders/Page.cs", "Sales/Page.cs");
+        repo.Git("add", "-A");
+        repo.Write("Orders/Page.cs", "class OldPage { Page page; }"); // Git does not know this one yet
+
+        var result = ReadOnly(repo).Check("HEAD");
+        Assert.Empty(result.NewViolations);
+        Assert.Equal("Sales/Page.cs", Assert.Single(result.OldViolations).File);
+    }
+
+    /// <summary>To Windows, the name of this folder can mean <c>.git</c>.</summary>
+    [Fact]
+    public void A_file_that_git_cannot_add_does_not_hide_where_others_went()
+    {
+        using var repo = WithRule();
+        repo.Write("Old/Index.cs", "class Index { Db db; }");
+        repo.Commit("init");
+
+        repo.Write("git~1/Any.cs", "class Any { }");
+        repo.Move("Old/Index.cs", "New/Index.cs");
+
+        Assert.Equal("New/Index.cs", Assert.Single(ReadOnly(repo).Check("HEAD").OldViolations).File);
     }
 
     [Fact]
@@ -581,10 +823,39 @@ public class CheckTests
         Assert.Equal(4, result.ChangedFiles);
     }
 
+    /// <summary>Many files of the folder are not needed any more. Hence, the copy has more of the old ones than the new folder.</summary>
+    [Theory]
+    [InlineData(true, "Backup", "List, Edit, Web/Menu")]
+    [InlineData(false, "Zoo", "List, Edit, Web/Menu")] // Git takes the first one of two names
+    [InlineData(true, "Backup", "List, Web/Menu", "// It has changed.\n")]
+    public void A_copy_of_a_whole_folder_does_not_take_its_place(bool isCommitted, string copy, string deleted, string change = "")
+    {
+        using var repo = WithRule();
+        foreach (var name in new[] { "Page", "List", "Edit", "Web/Menu" }) repo.Write($"Old/{name}.cs", $"class {Path.GetFileName(name)}\n{{\n    // This text stays the same.\n}}\n");
+        repo.Write("Old/Index.cs", "class Index\n{\n    // This text stays the same.\n    Db db;\n}\n");
+        repo.Write("Old/Web/Query.cs", "class Query { Db db; }");
+        foreach (var folder in new[] { "Old/Web", "Data" }) repo.Write($"{folder}/Common.cs", "class Common { Db db; }\n");
+        repo.Commit("init");
+
+        repo.Git("mv", "Old", "New");
+        foreach (var name in deleted.Split(", ")) repo.Git("rm", "-q", "-f", $"New/{name}.cs");
+        foreach (var file in Directory.GetFiles(Path.Combine(repo.Path, "New"), "*.cs", SearchOption.AllDirectories)) File.AppendAllText(file, change);
+        repo.Write("New/Web/Query.cs", "interface IQuery { string Everything(Db from); }");
+        repo.Git("add", "-A");
+        if (isCommitted) repo.Git("commit", "-q", "-m", "move");
+        foreach (var name in new[] { "Page", "List", "Edit", "Index", "Web/Menu", "Web/Query", "Web/Common" })
+            repo.Write($"{copy}/{name}.cs", repo.Git("show", $"{(isCommitted ? "HEAD~1" : "HEAD")}:Old/{name}.cs"));
+
+        var result = ReadOnly(repo).Check(isCommitted ? "HEAD~1" : "HEAD");
+        Assert.Equal(["New/Index.cs", "New/Web/Common.cs", "New/Web/Query.cs"], result.OldViolations.Select(violation => violation.File));
+        Assert.Equal([$"{copy}/Index.cs", $"{copy}/Web/Common.cs", $"{copy}/Web/Query.cs"], result.NewViolations.Select(violation => violation.File));
+    }
+
     [Theory]
     [InlineData(false)] // the one that has its name now is new, and Git knows neither of them yet
-    [InlineData(true)] // or it comes from a third folder, and somebody told Git
-    public void A_file_can_go_somewhere_else_than_its_folder(bool isReplaced)
+    [InlineData(false, true)] // or only that one
+    [InlineData(true, true)] // or it comes from a third folder
+    public void A_file_can_go_somewhere_else_than_its_folder(bool isReplaced, bool isKnown = false)
     {
         using var repo = WithRule();
         foreach (var name in new[] { "One", "Two" }) repo.Write($"Old/{name}.cs", $"class {name}\n{{\n    // This text stays the same.\n}}\n");
@@ -595,12 +866,10 @@ public class CheckTests
         foreach (var name in new[] { "One", "Two" }) repo.Move($"Old/{name}.cs", $"New/{name}.cs");
         repo.Move("Old/Index.cs", "Web/Index.cs");
         repo.Write("New/Index.cs", "class Other\n{\n    // This one does not know the database.\n    // It is in another folder.\n    Db db;\n}\n"); // as long as the old one
-        if (isReplaced)
-        {
-            File.Delete(Path.Combine(repo.Path, "Other/Index.cs"));
-            repo.Git("add", "-u");
-            repo.Git("add", "New");
-        }
+        if (isReplaced) File.Delete(Path.Combine(repo.Path, "Other/Index.cs"));
+        else if (isKnown) File.AppendAllText(Path.Combine(repo.Path, "Web/Index.cs"), "// Without this line, it could be a copy.\n");
+        if (isKnown) repo.Git("add", "-u");
+        if (isKnown) repo.Git("add", "New");
 
         var result = ReadOnly(repo).Check("HEAD");
         Assert.Equal("Web/Index.cs", Assert.Single(result.OldViolations).File);
@@ -622,14 +891,17 @@ public class CheckTests
         Assert.Equal("Shop/Quotes.cs", Assert.Single(result.NewViolations).File);
         Assert.Equal(2, result.ChangedFiles);
 
-        // The same in a single commit, for which somebody has forgotten a file.
+        // The same in a single commit, for which somebody has forgotten a file. The other one can be just as similar.
         repo.Git("reset", "-q", "--soft", "HEAD~1");
-        repo.Write("Archive/Orders.cs", Access("Orders") + "// and more\n");
         repo.Git("add", "-u");
-        result = ReadOnly(repo).Check("HEAD");
-        Assert.Equal("Archive/Orders.cs", Assert.Single(result.OldViolations).File);
-        Assert.Equal("Shop/Quotes.cs", Assert.Single(result.NewViolations).File);
-        Assert.Equal(2, result.ChangedFiles);
+        foreach (var content in new[] { Access("Orders") + "// and more\n", Access("Closed") })
+        {
+            repo.Write("Archive/Orders.cs", content);
+            result = ReadOnly(repo).Check("HEAD");
+            Assert.Equal("Archive/Orders.cs", Assert.Single(result.OldViolations).File);
+            Assert.Equal("Shop/Quotes.cs", Assert.Single(result.NewViolations).File);
+            Assert.Equal(2, result.ChangedFiles);
+        }
 
         static string Access(string name) => $"class {name}\n{{\n    // Everything that the shop knows\n    // about them is in here.\n    Db db;\n}}\n";
     }
@@ -850,6 +1122,17 @@ public class CheckTests
         repo.Write(".detective/dotnet/config.json", """{ "forbidden": [{ "from": "!Data", "to": "Data" }] }""");
         return repo;
     }
+
+    /// <summary>Only the folder shell must not use the others. Each of them gets one more file, so that the rules always have an effect.</summary>
+    private static void WriteShellRule(TempGitRepo repo, params string[] folders)
+    {
+        var rules = folders.Distinct().Select(folder => $$"""{ "from": "shell", "to": "{{folder}}" }""");
+        repo.Write(".detective/dotnet/config.json", $$"""{ "filter": { "files": ["**/*.ts"] }, "forbidden": [{{string.Join(", ", rules)}}] }""");
+        foreach (var folder in folders.Distinct()) repo.Write($"{folder}/app.ts", "");
+    }
+
+    private static void WriteClass(TempGitRepo repo, string file, string name, string folder) =>
+        repo.Write(file, $"export class {name} {{\n  // This is the one of {folder}.\n  title = '{folder}';\n}}\n");
 
     /// <summary>With an engine that leaves no configuration in the repository, which would be one more new file.</summary>
     private static DetectiveEngine ReadOnly(TempGitRepo repo) => new(new AnalysisOptions { Path = repo.Path, ReadOnly = true });
